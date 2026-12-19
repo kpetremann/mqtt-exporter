@@ -1,6 +1,9 @@
-FROM python:3.10-alpine AS build
+FROM --platform=$BUILDPLATFORM ghcr.io/astral-sh/uv:0.14 AS uv
 
-COPY --from=ghcr.io/astral-sh/uv:0.14 /uv /bin/uv
+# Dependencies are pure Python, so build the venv natively and copy it into each target platform.
+FROM --platform=$BUILDPLATFORM python:3.10-alpine AS build
+
+COPY --from=uv /uv /bin/uv
 ENV UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy UV_NO_CACHE=1 UV_PYTHON_DOWNLOADS=never
 
 WORKDIR /opt/mqtt-exporter
