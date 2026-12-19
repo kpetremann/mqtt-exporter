@@ -2,13 +2,14 @@
 
 import os
 
-from invoke import task  # type: ignore
+from invoke.context import Context
+from invoke.tasks import task
 
 PATH = os.path.dirname(os.path.realpath(__file__))
 
 
 @task
-def install(cmd):
+def install(cmd: Context) -> None:
     """Install virtualenv."""
     cmd.run(f"python -m venv {PATH}/.venv")
     with cmd.prefix(f"source {PATH}/.venv/bin/activate"):
@@ -16,7 +17,7 @@ def install(cmd):
 
 
 @task
-def reformat(cmd):
+def reformat(cmd: Context) -> None:
     """Sort imports and format code using ruff."""
     with cmd.prefix(f"source {PATH}/.venv/bin/activate"):
         cmd.run(f"ruff check --select I --fix {PATH}")
@@ -24,14 +25,14 @@ def reformat(cmd):
 
 
 @task
-def start(cmd):
+def start(cmd: Context) -> None:
     """Start the app."""
     with cmd.prefix(f"source {PATH}/.venv/bin/activate"):
         cmd.run(f"python {PATH}/exporter.py")
 
 
 @task
-def test(cmd):
+def test(cmd: Context) -> None:
     """Run tests."""
     with cmd.prefix(f"source {PATH}/.venv/bin/activate"):
         cmd.run(f"pytest {PATH}/tests/")

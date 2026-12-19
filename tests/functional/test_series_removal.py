@@ -60,6 +60,7 @@ def test_ttl_expiry_with_client_id_and_user_properties(mocker, monkeypatch):
     """TTL expiry removes series whose labels include the client ID and MQTTv5 properties."""
     monkeypatch.setattr(settings, "MQTT_EXPOSE_CLIENT_ID", True)
     monkeypatch.setattr(settings, "MQTT_V5_PROTOCOL", True)
+    assert metrics.message_counter is not None
     prometheus_client.REGISTRY.unregister(metrics.message_counter)
     metrics.create_msg_counter_metrics()
 

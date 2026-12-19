@@ -8,9 +8,13 @@ import logging
 import signal
 import ssl
 import sys
+from types import FrameType
+from typing import Any, NoReturn
 
 import paho.mqtt.client as mqtt
 from paho.mqtt.enums import CallbackAPIVersion
+from paho.mqtt.properties import Properties
+from paho.mqtt.reasoncodes import ReasonCode
 from prometheus_client import REGISTRY, generate_latest, start_http_server
 
 from mqtt_exporter import message, metrics, settings
@@ -19,11 +23,17 @@ logging.basicConfig(level=settings.LOG_LEVEL)
 LOG = logging.getLogger("mqtt-exporter")
 
 
-def on_connect(client, _, __, reason_code, properties):
+def on_connect(
+    client: mqtt.Client,
+    _: Any,
+    __: mqtt.ConnectFlags,
+    reason_code: ReasonCode,
+    properties: Properties | None,
+) -> None:
     """Store the client ID and subscribe to the topics (callback)."""
     user_data = {"client_id": settings.MQTT_CLIENT_ID}
     if not settings.MQTT_CLIENT_ID and settings.MQTT_V5_PROTOCOL:
-        user_data["client_id"] = properties.AssignedClientIdentifier
+        user_data["client_id"] = getattr(properties, "AssignedClientIdentifier", "")
 
     client.user_data_set(user_data)
 
@@ -34,7 +44,7 @@ def on_connect(client, _, __, reason_code, properties):
         LOG.error("MQTT %s", mqtt.connack_string(reason_code))
 
 
-def _zigbee2mqtt_rename(msg):
+def _zigbee2mqtt_rename(msg: mqtt.MQTTMessage) -> None:
     """Remove the series of a renamed Zigbee2MQTT device."""
     payload = json.loads(msg.payload)
     old_topic = f"zigbee2mqtt/{payload['data']['from']}"
@@ -48,7 +58,7 @@ def _zigbee2mqtt_rename(msg):
                 metrics.remove_series(series)
 
 
-def on_message(_, userdata, msg):
+def on_message(_: Any, userdata: dict[str, str], msg: mqtt.MQTTMessage) -> None:
     """Expose metrics to prometheus when a message has been published (callback)."""
 
     if msg.topic.startswith("zigbee2mqtt/") and msg.topic.endswith("/rename"):
@@ -68,10 +78,9 @@ def on_message(_, userdata, msg):
     if not topic or not payload:
         return
 
+    additional_labels: dict[str, str] = {}
     if settings.MQTT_V5_PROTOCOL:
         additional_labels = message.parse_properties(msg.properties)
-    else:
-        additional_labels = {}
 
     if settings.PARSE_MSG_PAYLOAD:
         metrics.parse_metrics(
@@ -83,10 +92,12 @@ def on_message(_, userdata, msg):
     if settings.MQTT_EXPOSE_CLIENT_ID:
         labels["client_id"] = userdata["client_id"]
 
+    if metrics.message_counter is None:
+        raise RuntimeError("create_msg_counter_metrics() must be called before receiving messages")
     metrics.message_counter.labels(**labels).inc()
 
 
-def run():
+def run() -> None:
     """Start the exporter."""
     if settings.MQTT_V5_PROTOCOL:
         client = mqtt.Client(
@@ -127,7 +138,7 @@ def run():
 
         client.tls_set_context(ssl_context)
 
-    def stop_request(signum, frame):
+    def stop_request(signum: int, frame: FrameType | None) -> NoReturn:
         """Stop handler for SIGTERM and SIGINT.
 
         Keyword arguments:
@@ -166,7 +177,7 @@ def run():
     client.loop_forever()
 
 
-def main_mqtt_exporter():
+def main_mqtt_exporter() -> None:
     """Main function of mqtt exporter"""
     parser = argparse.ArgumentParser(
         prog="MQTT-exporter",
@@ -187,11 +198,12 @@ def main_mqtt_exporter():
             REGISTRY.unregister(collector)
 
         print("## Debug ##\n")
-        original_topic = topic
-        topic, payload = message.parse_message(topic, payload)
-        print(f"parsed to: {topic} {payload}")
+        parsed_topic, parsed_payload = message.parse_message(topic, payload)
+        print(f"parsed to: {parsed_topic} {parsed_payload}")
+        if parsed_topic is None or parsed_payload is None:
+            return
 
-        metrics.parse_metrics(payload, topic, original_topic, "", labels=None)
+        metrics.parse_metrics(parsed_payload, parsed_topic, topic, "", labels=None)
         print("\n## Result ##\n")
         print(str(generate_latest().decode("utf-8")))
     else:

@@ -2,6 +2,9 @@
 
 import json
 import logging
+from typing import Any
+
+from paho.mqtt.properties import Properties
 
 from mqtt_exporter import settings
 from mqtt_exporter.metrics import normalize_prometheus_metric_label_name
@@ -11,7 +14,7 @@ LOG = logging.getLogger("mqtt-exporter")
 ZIGBEE2MQTT_AVAILABILITY_SUFFIX = "/availability"
 
 
-def _normalize_name_in_topic_msg(topic, payload):
+def _normalize_name_in_topic_msg(topic: str, payload: Any) -> tuple[str, Any]:
     """Normalize message to classic topic payload format.
 
     Used when payload is containing only the value, and the sensor metric name is in the topic.
@@ -28,7 +31,7 @@ def _normalize_name_in_topic_msg(topic, payload):
     * payload: 20.00
     """
     parts = topic.split("/")
-    payload_dict = {}
+    payload_dict: dict[str, Any] = {}
 
     # Shellies format
     try:
@@ -44,7 +47,7 @@ def _normalize_name_in_topic_msg(topic, payload):
     return topic, payload_dict
 
 
-def _normalize_zwave2mqtt_format(topic, payload):
+def _normalize_zwave2mqtt_format(topic: str, payload: Any) -> tuple[str, Any]:
     """Normalize zwave2mqtt format.
 
     Example:
@@ -72,7 +75,7 @@ def _normalize_zwave2mqtt_format(topic, payload):
     return topic, payload_dict
 
 
-def _normalize_esphome_format(topic, payload):
+def _normalize_esphome_format(topic: str, payload: Any) -> tuple[str, Any]:
     """Normalize esphome format.
 
     Example:
@@ -88,7 +91,7 @@ def _normalize_esphome_format(topic, payload):
     return topic, payload_dict
 
 
-def _normalize_hubitat_format(topic, payload):
+def _normalize_hubitat_format(topic: str, payload: Any) -> tuple[str, Any]:
     """Normalize hubitat format.
 
     Example:
@@ -104,7 +107,7 @@ def _normalize_hubitat_format(topic, payload):
     return topic, payload_dict
 
 
-def _normalize_meshtastic_format(topic, payload):
+def _normalize_meshtastic_format(topic: str, payload: Any) -> tuple[str, Any]:
     """Normalize Meshtastic message.
 
     i.e. msh/EU_868/2/json/LongFast/!ba0dd62c
@@ -127,7 +130,7 @@ def _normalize_meshtastic_format(topic, payload):
     return topic, payload
 
 
-def _is_esphome_topic(topic):
+def _is_esphome_topic(topic: str) -> bool:
     for prefix in settings.ESPHOME_TOPIC_PREFIXES:
         if prefix and topic.startswith(prefix):
             return True
@@ -135,7 +138,7 @@ def _is_esphome_topic(topic):
     return False
 
 
-def _is_hubitat_topic(topic):
+def _is_hubitat_topic(topic: str) -> bool:
     for prefix in settings.HUBITAT_TOPIC_PREFIXES:
         if prefix and topic.startswith(prefix):
             return True
@@ -143,7 +146,9 @@ def _is_hubitat_topic(topic):
     return False
 
 
-def parse_message(raw_topic, raw_payload):
+def parse_message(
+    raw_topic: str, raw_payload: str | bytes
+) -> tuple[str, dict[Any, Any]] | tuple[None, None]:
     """Parse topic and payload to have exposable information."""
     # parse MQTT payload
     try:
@@ -153,6 +158,7 @@ def parse_message(raw_topic, raw_payload):
         LOG.debug('encountered undecodable payload: "%s" (%s)', raw_payload, err)
         return None, None
 
+    payload: Any
     if raw_payload in settings.STATE_VALUES:
         payload = settings.STATE_VALUES[raw_payload]
     else:
@@ -201,11 +207,7 @@ def parse_message(raw_topic, raw_payload):
     return topic, payload
 
 
-def parse_properties(properties):
+def parse_properties(properties: Properties | None) -> dict[str, str]:
     """Convert MQTTv5 properties to a dict."""
-    if not hasattr(properties, "UserProperty"):
-        return {}
-
-    return {
-        normalize_prometheus_metric_label_name(key): value for key, value in properties.UserProperty
-    }
+    user_properties = getattr(properties, "UserProperty", [])
+    return {normalize_prometheus_metric_label_name(key): value for key, value in user_properties}

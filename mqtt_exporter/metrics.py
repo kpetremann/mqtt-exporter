@@ -5,7 +5,9 @@ import re
 import threading
 import time
 from collections import defaultdict
+from collections.abc import Iterator
 from dataclasses import dataclass
+from typing import Any
 
 from prometheus_client import Counter, Gauge, validation
 
@@ -18,7 +20,7 @@ LOG = logging.getLogger("mqtt-exporter")
 @dataclass(frozen=True)
 class PromMetricId:
     name: str
-    labels: tuple = ()
+    labels: tuple[str, ...] = ()
 
     @property
     def ts_id(self) -> "PromMetricId":
@@ -27,12 +29,12 @@ class PromMetricId:
 
 
 # A time series: its metric and its label values, in the order of the Gauge label names.
-SeriesKey = tuple[PromMetricId, tuple]
+SeriesKey = tuple[PromMetricId, tuple[str, ...]]
 
 # global variables
 topic_series: dict[str, set[SeriesKey]] = defaultdict(set)  # MQTT topic -> series it feeds
 prom_metrics: dict[PromMetricId, Gauge] = {}
-message_counter = None
+message_counter: Counter | None = None
 
 metrics_lock = threading.RLock()
 # unix time of the last payload update of each series; only filled when TTL is enabled
@@ -94,7 +96,7 @@ def start_metrics_ttl_sweep_thread() -> None:
     )
 
 
-def create_msg_counter_metrics():
+def create_msg_counter_metrics() -> None:
     global message_counter  # noqa: PLW0603
     if settings.MQTT_EXPOSE_CLIENT_ID:
         message_counter = Counter(  # noqa: PLW0603
@@ -110,7 +112,7 @@ def create_msg_counter_metrics():
         )
 
 
-def _normalize_prometheus_metric_name(prom_metric_name):
+def _normalize_prometheus_metric_name(prom_metric_name: str) -> str:
     """Transform an invalid prometheus metric to a valid one.
 
     https://prometheus.io/docs/concepts/data_model/#metric-names-and-labels
@@ -128,7 +130,7 @@ def _normalize_prometheus_metric_name(prom_metric_name):
     return prom_metric_name
 
 
-def normalize_prometheus_metric_label_name(prom_metric_label_name):
+def normalize_prometheus_metric_label_name(prom_metric_label_name: str) -> str:
     """Transform an invalid prometheus metric to a valid one.
 
     https://prometheus.io/docs/concepts/data_model/#metric-names-and-labels
@@ -145,7 +147,7 @@ def normalize_prometheus_metric_label_name(prom_metric_label_name):
     return prom_metric_label_name
 
 
-def _create_prometheus_metric(prom_metric_id):
+def _create_prometheus_metric(prom_metric_id: PromMetricId) -> None:
     """Create Prometheus metric if does not exist."""
     with metrics_lock:
         if prom_metric_id in prom_metrics:
@@ -173,7 +175,7 @@ def _create_prometheus_metric(prom_metric_id):
         LOG.info("creating prometheus metric: %s", prom_metric_id)
 
 
-def _add_prometheus_sample(series: SeriesKey, metric_value, original_topic):
+def _add_prometheus_sample(series: SeriesKey, metric_value: float, original_topic: str) -> None:
     """Set the value of a series, creating its metric if needed."""
     prom_metric_id, label_values = series
     with metrics_lock:
@@ -190,7 +192,7 @@ def _add_prometheus_sample(series: SeriesKey, metric_value, original_topic):
     LOG.debug("new value for %s: %s", prom_metric_id, metric_value)
 
 
-def _parse_metric(value):
+def _parse_metric(value: Any) -> float:
     """Attempt to parse the value and extract a number out of it.
 
     Note that `value` is untrusted input at this point.
@@ -217,7 +219,7 @@ def _parse_metric(value):
     raise ValueError(f"Can't parse '{value}' to a number.")
 
 
-def _flatten_payload(payload, prefix=""):
+def _flatten_payload(payload: dict[Any, Any], prefix: str = "") -> Iterator[tuple[str, float]]:
     """Yield (name, value) for each number in the payload, walking nested dicts and lists."""
     for key, value in payload.items():
         if isinstance(value, list):
@@ -236,7 +238,7 @@ def _flatten_payload(payload, prefix=""):
             LOG.debug("Failed to convert %s: %s", key, err)
 
 
-def _prometheus_metric_name(name):
+def _prometheus_metric_name(name: str) -> str:
     """Build a valid Prometheus metric name from a payload key path."""
     prom_metric_name = (
         f"{settings.PREFIX}{name}".replace(".", "")
@@ -248,7 +250,13 @@ def _prometheus_metric_name(name):
     return _normalize_prometheus_metric_name(prom_metric_name)
 
 
-def parse_metrics(payload, topic, original_topic, client_id, labels=None):
+def parse_metrics(
+    payload: dict[Any, Any],
+    topic: str,
+    original_topic: str,
+    client_id: str,
+    labels: dict[str, str] | None = None,
+) -> None:
     """Expose each number found in the payload as a Prometheus series."""
     if labels is None:
         labels = {}
