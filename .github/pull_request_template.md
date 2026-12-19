@@ -1,6 +1,13 @@
 <!-- Please respect the guidelines - codestyle and unit tests - explained in CONTRIBUTING.md -->
 
-Fixes/Implement: # 
+<!--
+Open a GitHub issue before you open this pull request, then link it below.
+Bug fixes must address a problem you hit while running mqtt-exporter.
+Fixes found only by reading or analyzing the code will be closed.
+Describe how you hit the problem in the issue.
+-->
+
+Fixes/Implement: # <!-- Issue number (mandatory) -->
 
 **Description:**
 
