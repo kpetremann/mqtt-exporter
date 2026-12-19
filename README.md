@@ -2,272 +2,370 @@
 [![Codacy Badge](https://api.codacy.com/project/badge/Grade/b1ca990b576342a48d771d472e64bc24)](https://www.codacy.com/app/kpetremann/mqtt-exporter?utm_source=github.com&amp;utm_medium=referral&amp;utm_content=kpetremann/mqtt-exporter&amp;utm_campaign=Badge_Grade)
 [![Code style: black](https://img.shields.io/badge/code%20style-black-000000.svg)](https://github.com/psf/black)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
-
 [![Build and publish docker images](https://github.com/kpetremann/mqtt-exporter/actions/workflows/docker-release.yml/badge.svg)](https://hub.docker.com/r/kpetrem/mqtt-exporter)
-
-[![](https://img.shields.io/static/v1?label=Sponsor&message=%E2%9D%A4&logo=GitHub&color=%23fe8e86)](https://github.com/sponsors/kpetremann)
-
-<a href="https://www.buymeacoffee.com/kpetremann" target="_blank"><img src="https://cdn.buymeacoffee.com/buttons/v2/default-yellow.png" alt="Buy Me A Coffee" style="height: 60px !important;width: 217px !important;" ></a>
+[![Sponsor](https://img.shields.io/static/v1?label=Sponsor&message=%E2%9D%A4&logo=GitHub&color=%23fe8e86)](https://github.com/sponsors/kpetremann)
 
 # MQTT-exporter
 
-## Description
+A generic Prometheus exporter for MQTT. It subscribes to your broker and turns every numeric value it receives into a Prometheus gauge, with no per-device configuration.
 
-Simple and generic Prometheus exporter for MQTT.
-Tested with Mosquitto MQTT and Xiaomi sensors.
+For example, this MQTT message:
 
-It exposes metrics from MQTT message out of the box. You just need to specify the target if not on localhost.
-
-> [!IMPORTANT]
-> By default, it will expose up to 2000 metrics from MQTT. It can be configured via MAX_METRICS setting.
-
-MQTT-exporter expects a topic and a flat JSON payload, the value must be numeric values.
-
-It also provides message counters for each MQTT topic:
 ```
-mqtt_message_total{instance="mqtt-exporter:9000", job="mqtt-exporter", topic="zigbee2mqtt_0x00157d00032b1234"} 10
+topic:   zigbee2mqtt/0x00157d00032b1234
+payload: {"temperature":26.24,"humidity":45.37}
 ```
 
-### Tested devices
+becomes these metrics:
 
-Note: This exporter aims to be as generic as possible. If the sensor you use is using the following format, it will work:
 ```
-topic '<prefix>/<name>', payload '{"temperature":26.24,"humidity":45.37}'
-```
-
-Also, the Shelly format is supported:
-```
-topic '<prefix>/<name>/sensor/temperature' '20.00'
-```
-
-The exporter is tested with:
-  * Aqara/Xiaomi sensors (WSDCGQ11LM and VOCKQJK11LM)
-  * SONOFF sensors (SNZB-02)
-  * Shelly sensors (H&T wifi)
-  * Shelly power sensors (3EM - only with `KEEP_FULL_TOPIC` enabled)
-
-It is also being used by users on:
-  * https://github.com/jomjol/AI-on-the-edge-device
-  * https://github.com/kbialek/deye-inverter-mqtt
-
-### Metrics conversion example
-```
-topic 'zigbee2mqtt/0x00157d00032b1234', payload '{"temperature":26.24,"humidity":45.37}'
-```
-will be converted as:
-```
-mqtt_temperature{topic="zigbee2mqtt_0x00157d00032b1234"} 25.24
+mqtt_temperature{topic="zigbee2mqtt_0x00157d00032b1234"} 26.24
 mqtt_humidity{topic="zigbee2mqtt_0x00157d00032b1234"} 45.37
 ```
 
-### Zigbee2MQTT device availability support
+It works out of the box with Zigbee2MQTT, Shelly, ESPHome, Z-Wave JS UI, Hubitat, Meshtastic, and any device that publishes JSON or single values.
 
-**Important notice: legacy availability payload is not supported and must be disabled** - this legacy feature was removed in zigbee2mqtt v2. See [`advanced.legacy_availability_payload`](https://github.com/Koenkk/zigbee2mqtt.io/blob/6d62760660b7a98b95539af82d46ac6bf03d688a/docs/guide/configuration/device-availability.md) if you're on an older version of zigbee2mqtt.
+> [!IMPORTANT]
+> The exporter creates at most 2000 metrics by default. To change this limit, set [`MAX_METRICS`](#metrics).
 
-When exposing device availability, Zigbee2MQTT add /availability suffix in the topic. So we end up with inconsistent metrics:
+## Contents
+
+- [Quick start](#quick-start)
+- [Install](#install)
+- [How messages become metrics](#how-messages-become-metrics)
+- [Supported integrations](#supported-integrations)
+- [Configuration](#configuration)
+- [Recipes](#recipes)
+- [Preview a conversion](#preview-a-conversion)
+- [Contribute](#contribute)
+
+## Quick start
+
+1. Start the exporter. Replace `192.168.0.1` with the address of your MQTT broker:
+
+   ```shell
+   docker run -d -p 9000:9000 --restart unless-stopped --name mqtt-exporter \
+     -e "MQTT_ADDRESS=192.168.0.1" kpetrem/mqtt-exporter
+   ```
+
+2. Check that metrics are exposed:
+
+   ```shell
+   curl http://localhost:9000/metrics
+   ```
+
+   You should see `mqtt_message_total` lines for each topic that received a message.
+
+3. Add the exporter to your Prometheus configuration:
+
+   ```yaml
+   scrape_configs:
+     - job_name: mqtt-exporter
+       static_configs:
+         - targets: ["mqtt-exporter:9000"]
+   ```
+
+## Install
+
+### Docker
+
+```shell
+docker run -d -p 9000:9000 --restart unless-stopped --name mqtt-exporter \
+  -e "MQTT_ADDRESS=192.168.0.1" kpetrem/mqtt-exporter
+```
+
+### Docker Compose
+
+```yaml
+services:
+  mqtt-exporter:
+    image: kpetrem/mqtt-exporter
+    ports:
+      - 9000:9000
+    environment:
+      - MQTT_ADDRESS=192.168.0.1
+    restart: unless-stopped
+```
+
+For a complete monitoring stack with Mosquitto, Zigbee2MQTT, Prometheus, Alertmanager, and Grafana, see the [full stack example](doc/example/docker-compose.yml).
+
+### Helm
+
+```shell
+helm repo add mqtt-exporter https://kpetremann.github.io/mqtt-exporter
+helm install mqtt-exporter mqtt-exporter/mqtt-exporter \
+  --set mqttExporter.mqtt.connection.address=192.168.0.1
+```
+
+See [`values.yaml`](charts/mqtt-exporter/values.yaml) for all chart options.
+
+### Python
+
+Requires Python 3.10 or later.
+
+```shell
+pip install mqtt-exporter
+MQTT_ADDRESS=192.168.0.1 mqtt-exporter
+```
+
+## How messages become metrics
+
+### Metric and label names
+
+Each numeric field in the payload becomes a gauge named `<PROMETHEUS_PREFIX><field>`. The MQTT topic becomes the `topic` label, with `/` replaced by `_`.
+
+To change the prefix or the label name, set `PROMETHEUS_PREFIX` and `TOPIC_LABEL`. See [Configuration](#configuration).
+
+### JSON payloads
+
+The exporter reads every numeric value in a JSON object. Nested objects and lists are flattened, and their keys are joined with `_`:
+
+```
+topic:   zigbee2mqtt/kitchen
+payload: {"state":"ON","color":{"x":0.3,"y":0.5}}
+```
+
+```
+mqtt_state{topic="zigbee2mqtt_kitchen"} 1.0
+mqtt_color_x{topic="zigbee2mqtt_kitchen"} 0.3
+mqtt_color_y{topic="zigbee2mqtt_kitchen"} 0.5
+```
+
+Values that are not numbers and not a known state are ignored.
+
+### Single-value payloads
+
+When the payload is a single value, the last topic element is the metric name. The first two topic elements form the `topic` label:
+
+```
+topic:   shellies/bedroom/sensor/temperature
+payload: 20.00
+```
+
+```
+mqtt_temperature{topic="shellies_bedroom"} 20.0
+```
+
+Some devices, such as the Shelly 3EM, need more of the topic to tell sensors apart. To keep every element except the last, set `KEEP_FULL_TOPIC=true`.
+
+### State values
+
+The exporter converts these strings to numbers, case-insensitively:
+
+| Value | Converted to |
+| --- | --- |
+| `ON`, `TRUE`, `ONLINE` | `1` |
+| `OFF`, `FALSE`, `OFFLINE` | `0` |
+
+To add your own mappings, set `STATE_VALUES`, for example `STATE_VALUES="OPEN=1,CLOSED=0"`.
+
+### Additional metrics
+
+| Metric | When | Description |
+| --- | --- | --- |
+| `mqtt_message_total` | Always | Counter of messages received per topic. |
+| `<metric>_ts` | `EXPOSE_LAST_SEEN=true` | Unix timestamp of the last update of `<metric>`. |
+
+### MQTT v5 user properties
+
+With `MQTT_V5_PROTOCOL=true`, the user properties of each message are added as labels on its metrics.
+
+### Stale metrics
+
+By default, a gauge keeps its last value forever, even when the device stops publishing. To remove gauges that have not been updated for a while, set `MQTT_METRICS_EXPIRE_SECONDS`. Prometheus then sees missing data instead of a frozen value.
+
+Set the expiry to several times your Prometheus `scrape_interval`, so a slow device does not make the series flap. Expiry does not apply to `mqtt_message_total`.
+
+## Supported integrations
+
+| Integration | Enabled by default | Setting |
+| --- | --- | --- |
+| Zigbee2MQTT | Yes | `ZIGBEE2MQTT_AVAILABILITY` for availability metrics |
+| Shelly | Yes | `KEEP_FULL_TOPIC` for the Shelly 3EM |
+| Z-Wave JS UI (Zwavejs2Mqtt) | Yes, topics starting with `zwave/` | `ZWAVE_TOPIC_PREFIX` |
+| Hubitat | Yes, topics starting with `hubitat/` | `HUBITAT_TOPIC_PREFIXES` |
+| Meshtastic | Yes, topics starting with `msh/` | `MESHTASTIC_TOPIC_PREFIX` |
+| ESPHome | No | `ESPHOME_TOPIC_PREFIXES` |
+
+Tested devices:
+
+- Aqara/Xiaomi sensors (WSDCGQ11LM, VOCKQJK11LM)
+- SONOFF sensors (SNZB-02)
+- Shelly H&T Wi-Fi
+- Shelly 3EM, with `KEEP_FULL_TOPIC=true`
+
+Users also run the exporter with [AI-on-the-edge-device](https://github.com/jomjol/AI-on-the-edge-device) and [deye-inverter-mqtt](https://github.com/kbialek/deye-inverter-mqtt).
+
+### Zigbee2MQTT
+
+When a device is renamed in Zigbee2MQTT, the exporter removes the metrics of the old name.
+
+Zigbee2MQTT publishes device availability on a separate `<device>/availability` topic. This gives two `topic` labels for the same device:
 
 ```
 mqtt_state{topic="zigbee2mqtt_garage_availability"} 1.0
-mqtt_temperature{topic="zigbee2mqtt_garage"} 1.0
+mqtt_temperature{topic="zigbee2mqtt_garage"} 22.1
 ```
 
-To avoid having different topics for the same device, the exporter has a normalization feature disabled by default.
-It can be enabled by setting ZIGBEE2MQTT_AVAILABILITY varenv to "True".
-
-It will remove the suffix from the topic and change the metric name accordingly:
+To merge them, set `ZIGBEE2MQTT_AVAILABILITY=true`. The exporter removes the suffix and renames the metric to `mqtt_zigbee_availability`, because `mqtt_state` is too common a name:
 
 ```
 mqtt_zigbee_availability{topic="zigbee2mqtt_garage"} 1.0
-mqtt_temperature{topic="zigbee2mqtt_garage"} 1.0
+mqtt_temperature{topic="zigbee2mqtt_garage"} 22.1
 ```
 
-Note: the metric name mqtt_state is not kept reducing collision risks as it is too common.
+> [!WARNING]
+> The legacy availability payload is not supported. Zigbee2MQTT v2 removed it. On older versions, disable [`advanced.legacy_availability_payload`](https://github.com/Koenkk/zigbee2mqtt.io/blob/6d62760660b7a98b95539af82d46ac6bf03d688a/docs/guide/configuration/device-availability.md).
 
-### Zwavejs2Mqtt
+### Z-Wave JS UI
 
-This exporter also supports Zwavejs2Mqtt metrics, preferably using "named topics" (see [official documentation](https://zwave-js.github.io/zwavejs2mqtt/#/usage/setup?id=gateway)).
-
-To set up this, you need to specify the topic prefix used by Zwavejs2Mqtt in `ZWAVE_TOPIC_PREFIX` the environment variable (default being "zwave/").
+Use [named topics](https://zwave-js.github.io/zwavejs2mqtt/#/usage/setup?id=gateway). Topics must contain an `endpoint_<n>` element. If you changed the topic prefix in Z-Wave JS UI, set the same value in `ZWAVE_TOPIC_PREFIX`.
 
 ### ESPHome
 
-ESPHome is supported only when using the default `state_topic`: `<TOPIC_PREFIX>/<COMPONENT_TYPE>/<COMPONENT_NAME>/state`. (see [official documentation](https://esphome.io/components/mqtt.html#mqtt-component-base-configuration)).
+Only the default [`state_topic`](https://esphome.io/components/mqtt.html#mqtt-component-base-configuration) is supported: `<prefix>/<component_type>/<component_name>/state`.
 
-To set up this, you need to specify the topic prefix list used by ESPHome in `ESPHOME_TOPIC_PREFIXES` the environment variable (default being "", so disabled).
+To enable ESPHome, list your topic prefixes in `ESPHOME_TOPIC_PREFIXES`, separated by commas:
 
-This is a list so you can simply set one or more topic prefixes, the separator being a comma.
+```shell
+ESPHOME_TOPIC_PREFIXES="esphome-weather-indoor,esphome-weather-outdoor"
+```
 
-Example: `ESPHOME_TOPIC_PREFIXES="esphome-weather-indoor,esphome-weather-outdoor"`
-
-If all of your ESPHome topics share a same prefix, you can simply put the common part. In the above example, `"esphome"` will match all topic starting by "esphome".
+Prefixes match the start of the topic. In this example, `ESPHOME_TOPIC_PREFIXES="esphome"` matches both devices.
 
 ### Hubitat
 
-Hubitat is supported. By default all topic starting with `hubitat/` will be identified and parsed as Hubitat messages.
-
-Topics look like `hubitat/<hubname>/<device>/attributes/<attribute>/value`.
-
-Like for ESPHome, `HUBITAT_TOPIC_PREFIXES` is a list with `,` as a separator.
+Topics have the form `hubitat/<hub>/<device>/attributes/<attribute>/value`. To match other prefixes, set `HUBITAT_TOPIC_PREFIXES` to a comma-separated list.
 
 ### Meshtastic
 
-Meshtastic is supported. By default all topic starting with `mesh/` will be identified and parsed as Meshtastic messages. It can be changed using `MESHTASTIC_TOPIC_PREFIX` environment variable.
+Topics have the form `msh/<region>/2/json/<channel>/<user-id>`. Only the [JSON format](https://meshtastic.org/docs/software/integrations/mqtt/#mqtt-topics) is supported, not protobuf.
 
-Topics look like `msh/[region]/2/json/[channelname]/[userid]`.
+## Configuration
 
-Only JSON version is supported. See [https://meshtastic.org/docs/software/integrations/mqtt/#mqtt-topics]().
+All settings are environment variables. Boolean settings accept `true` or `false`, case-insensitively.
 
-### Configuration
+### MQTT connection
 
-Parameters are passed using environment variables.
+| Variable | Default | Description |
+| --- | --- | --- |
+| `MQTT_ADDRESS` | `127.0.0.1` | Broker IP address or hostname. |
+| `MQTT_PORT` | `1883` | Broker TCP port. |
+| `MQTT_TOPIC` | `#` | Comma-separated list of topics to subscribe to. |
+| `MQTT_IGNORED_TOPICS` | | Comma-separated list of topics to ignore. Accepts `*` and `?` wildcards. |
+| `MQTT_KEEPALIVE` | `60` | Keepalive interval in seconds. |
+| `MQTT_USERNAME` | | Username for broker authentication. |
+| `MQTT_PASSWORD` | | Password for broker authentication. Cannot be used with `MQTT_PASSWORD_FILE`. |
+| `MQTT_PASSWORD_FILE` | | File containing the password. Cannot be used with `MQTT_PASSWORD`. |
+| `MQTT_V5_PROTOCOL` | `false` | Use MQTT v5 instead of letting the client choose. |
+| `MQTT_CLIENT_ID` | | Client ID for the MQTT connection. |
+| `MQTT_EXPOSE_CLIENT_ID` | `false` | Add a `client_id` label to all metrics. |
 
-The list of parameters are:
-  * `KEEP_FULL_TOPIC`: Keep entire topic instead of the first two elements only. Usecase: Shelly 3EM (default: False)
-  * `LOG_LEVEL`: Logging level (default: INFO)
-  * `LOG_MQTT_MESSAGE`: Log MQTT original message, only if LOG_LEVEL is set to DEBUG (default: False)
-  * `MQTT_IGNORED_TOPICS`: Comma-separated lists of topics to ignore. Accepts wildcards. (default: None)
-  * `MQTT_ADDRESS`: IP or hostname of MQTT broker (default: 127.0.0.1)
-  * `MQTT_PORT`: TCP port of MQTT broker (default: 1883)
-  * `MQTT_TOPIC`: Comma-separated lists of topics to subscribe to (default: #)
-  * `MQTT_KEEPALIVE`: Keep alive interval to maintain connection with MQTT broker (default: 60)
-  * `MQTT_USERNAME`: Username which should be used to authenticate against the MQTT broker (default: None)
-  * `MQTT_PASSWORD`: Password which should be used to authenticate against the MQTT broker (default: None). Mutually exclusive with `MQTT_PASSWORD_FILE`.
-  * `MQTT_PASSWORD_FILE`: File containing password which should be used to authenticate against the MQTT broker (default: None). Mutually exclusive with `MQTT_PASSWORD`.
-  * `MQTT_V5_PROTOCOL`: Force to use MQTT protocol v5 instead of 3.1.1
-  * `MQTT_CLIENT_ID`: Set client ID manually for MQTT connection
-  * `MQTT_EXPOSE_CLIENT_ID`: Expose the client ID as a label in Prometheus metrics
-  * `MQTT_ENABLE_TLS`: Enable TLS for MQTT connection (default: False)
-  * `MQTT_TLS_NO_VERIFY`: Disable TLS certificate verification (default: False)
-  * `MQTT_TLS_CA_CERT`: Path to custom CA certificate file for TLS (default: None, uses system CA)
-  * `MQTT_TLS_CLIENT_CERT`: Path to client certificate file for mTLS client authentication (default: None)
-  * `MQTT_TLS_CLIENT_KEY`: Path to client private key file for mTLS client authentication (default: None)
-  * `PROMETHEUS_ADDRESS`: HTTP server address to expose Prometheus metrics on (default: 0.0.0.0)
-  * `PROMETHEUS_PORT`: HTTP server PORT to expose Prometheus metrics (default: 9000)
-  * `PROMETHEUS_PREFIX`: Prefix added to the metric name, example: mqtt_temperature (default: mqtt_)
-  * `TOPIC_LABEL`: Define the Prometheus label for the topic, example temperature{topic="device1"} (default: topic)
-  * `ZIGBEE2MQTT_AVAILABILITY`: Normalize sensor name for device availability metric added by Zigbee2MQTT (default: False)
-  * `ZWAVE_TOPIC_PREFIX`: MQTT topic used for Zwavejs2Mqtt messages (default: zwave/)
-  * `MESHTASTIC_TOPIC_PREFIX`: MQTT topic used for Meshtastic messages (default: msh/)
-  * `ESPHOME_TOPIC_PREFIXES`: MQTT topic used for ESPHome messages (default: "")
-  * `HUBITAT_TOPIC_PREFIXES`: MQTT topic used for Hubitat messages (default: "hubitat/")
-  * `EXPOSE_LAST_SEEN`: Enable additional gauges exposing last seen timestamp for each metrics
-  * `MQTT_METRICS_EXPIRE_SECONDS`: When set to a positive integer, remove Prometheus **payload** gauge time series that have not received an MQTT update within that many seconds (so Prometheus sees missing data instead of a frozen last value). Disabled when unset, empty, or zero. Does not apply to `message_total` counters. Set the TTL to several times your Prometheus `scrape_interval` to avoid flapping. Wall-clock jumps (NTP) can shift expiry timing slightly.
-  * `MQTT_METRICS_EXPIRE_INTERVAL_SECONDS`: Optional positive integer; seconds between internal TTL sweeps when expiry is enabled. If unset, the sweep interval defaults to `max(1, min(MQTT_METRICS_EXPIRE_SECONDS / 2, 30))`.
-  * `PARSE_MSG_PAYLOAD`: Enable parsing and metrics of the payload. (default: true)
-  * `PROMETHEUS_CERT`: Certificate to use for HTTPS. (default: None)
-  * `PROMETHEUS_CERT_KEY`: Key file for the certificate. Note: you must specify both _CERT and _CERT_KEY, otherwise it will use plain http. (default: None)
-  * `PROMETHEUS_CA`: File for a custom root CA to use. (default: None)
-  * `PROMETHEUS_CA_DIR`: Path to a directory with CA certificates to use. (default: None)
-  * `MAX_METRICS`: Maximum number of metrics to create. When limit is reached, new metrics will be ignored. Set to 0 for unlimited. (default: 2000)
-  * `STATE_VALUES`: Additional custom state value mappings (e.g., "OPEN=1,CLOSED=0,LOCKED=1,UNLOCKED=0"). These are merged with defaults: ON=1, OFF=0, TRUE=1, FALSE=0, ONLINE=1, OFFLINE=0 (default: "")
+### MQTT TLS
 
-### Deployment
+| Variable | Default | Description |
+| --- | --- | --- |
+| `MQTT_ENABLE_TLS` | `false` | Connect to the broker with TLS. |
+| `MQTT_TLS_NO_VERIFY` | `false` | Skip certificate verification. |
+| `MQTT_TLS_CA_CERT` | System CAs | Path to a custom CA certificate. |
+| `MQTT_TLS_CLIENT_CERT` | | Path to the client certificate, for mTLS. |
+| `MQTT_TLS_CLIENT_KEY` | | Path to the client private key, for mTLS. |
 
-#### Using Docker
+### Prometheus endpoint
 
-With an interactive shell:
+| Variable | Default | Description |
+| --- | --- | --- |
+| `PROMETHEUS_ADDRESS` | `0.0.0.0` | Address the HTTP server listens on. |
+| `PROMETHEUS_PORT` | `9000` | Port the HTTP server listens on. |
+| `PROMETHEUS_CERT` | | Certificate for HTTPS. Requires `PROMETHEUS_CERT_KEY`. |
+| `PROMETHEUS_CERT_KEY` | | Private key for HTTPS. Requires `PROMETHEUS_CERT`. |
+| `PROMETHEUS_CA` | | CA file to verify client certificates. |
+| `PROMETHEUS_CA_DIR` | | Directory of CA certificates to verify client certificates. |
 
-```shell
-docker run -it -p 9000:9000 -e "MQTT_ADDRESS=192.168.0.1" kpetrem/mqtt-exporter
-```
+The endpoint uses plain HTTP unless both `PROMETHEUS_CERT` and `PROMETHEUS_CERT_KEY` are set.
 
-If you need the container to start on system boot (e.g. on your server/Raspberry Pi):
+### Metrics
 
-```shell
-docker run -d -p 9000:9000 --restart unless-stopped --name mqtt-exporter  -e "MQTT_ADDRESS=192.168.0.1" kpetrem/mqtt-exporter
-```
+| Variable | Default | Description |
+| --- | --- | --- |
+| `PROMETHEUS_PREFIX` | `mqtt_` | Prefix added to every metric name. |
+| `TOPIC_LABEL` | `topic` | Name of the label that holds the topic. |
+| `MAX_METRICS` | `2000` | Maximum number of metrics. New metrics are dropped once the limit is reached. `0` means no limit. |
+| `PARSE_MSG_PAYLOAD` | `true` | Create metrics from payloads. When `false`, only `mqtt_message_total` is exposed. |
+| `KEEP_FULL_TOPIC` | `false` | For single-value payloads, keep the whole topic instead of the first two elements. |
+| `STATE_VALUES` | | Extra string-to-number mappings, for example `OPEN=1,CLOSED=0`. Added to the [default mappings](#state-values). |
+| `EXPOSE_LAST_SEEN` | `false` | Add a `<metric>_ts` gauge with the last update timestamp. |
+| `MQTT_METRICS_EXPIRE_SECONDS` | Disabled | Remove payload gauges not updated for this many seconds. `0` or empty disables expiry. |
+| `MQTT_METRICS_EXPIRE_INTERVAL_SECONDS` | Half the expiry, at most `30` | Seconds between expiry checks. |
 
-#### Using Docker Compose
+### Integrations
 
-```yaml
-version: "3"
-services:
-  mqtt-exporter:
-    image: kpetrem/mqtt-exporter
-    ports:
-      - 9000:9000
-    environment:
-      - MQTT_ADDRESS=192.168.0.1
-    restart: unless-stopped
-```
+| Variable | Default | Description |
+| --- | --- | --- |
+| `ZIGBEE2MQTT_AVAILABILITY` | `false` | Merge Zigbee2MQTT availability into the device topic. |
+| `ZWAVE_TOPIC_PREFIX` | `zwave/` | Topic prefix of Z-Wave JS UI messages. |
+| `ESPHOME_TOPIC_PREFIXES` | | Comma-separated topic prefixes of ESPHome messages. Empty disables ESPHome. |
+| `HUBITAT_TOPIC_PREFIXES` | `hubitat/` | Comma-separated topic prefixes of Hubitat messages. |
+| `MESHTASTIC_TOPIC_PREFIX` | `msh/` | Topic prefix of Meshtastic messages. |
 
-#### Using Python
+### Logging
 
-```
-pip install -r requirements/base.txt
-MQTT_ADDRESS=192.168.0.1 python exporter.py
-```
+| Variable | Default | Description |
+| --- | --- | --- |
+| `LOG_LEVEL` | `INFO` | Log level: `DEBUG`, `INFO`, `WARNING`, or `ERROR`. |
+| `LOG_MQTT_MESSAGE` | `false` | Log every received MQTT message. Requires `LOG_LEVEL=DEBUG`. |
 
-#### Get the metrics on Prometheus
+## Recipes
 
-See below an example of Prometheus configuration to scrape the metrics:
+### Use shorter metric and label names
 
-```
-scrape_configs:
-  - job_name: mqtt-exporter
-    static_configs:
-      - targets: ["mqtt-exporter:9000"]
-```
+By default, a Zigbee2MQTT sensor gives `mqtt_temperature{topic="zigbee2mqtt_bedroom"}`. To get `sensor_temperature{sensor="bedroom"}`:
 
-#### Nicer metrics
+1. Change the prefix and label name:
 
-If you want nicer metrics, you can configure mqtt-exporter in your `docker-compose.yml` as followed:
-```
-version: "3"
-services:
-  mqtt-exporter:
-    image: kpetrem/mqtt-exporter
-    ports:
-      - 9000:9000
-    environment:
-      - MQTT_ADDRESS=192.168.0.1
-      - PROMETHEUS_PREFIX=sensor_
-      - TOPIC_LABEL=sensor
-    restart: unless-stopped
-```
+   ```yaml
+   services:
+     mqtt-exporter:
+       image: kpetrem/mqtt-exporter
+       ports:
+         - 9000:9000
+       environment:
+         - MQTT_ADDRESS=192.168.0.1
+         - PROMETHEUS_PREFIX=sensor_
+         - TOPIC_LABEL=sensor
+       restart: unless-stopped
+   ```
+
+2. Remove the `zigbee2mqtt_` prefix from the label in Prometheus:
+
+   ```yaml
+   scrape_configs:
+     - job_name: mqtt-exporter
+       static_configs:
+         - targets: ["mqtt-exporter:9000"]
+       metric_relabel_configs:
+         - source_labels: [sensor]
+           regex: "zigbee2mqtt_(.*)"
+           replacement: "$1"
+           target_label: sensor
+   ```
 
 Result:
-```
-sensor_temperature{sensor="zigbee2mqtt_bedroom"} 22.3
-```
-
-And then remove `zigbee2mqtt_` prefix from `sensor` label via Prometheus configuration:
 
 ```
-scrape_configs:
-  - job_name: mqtt-exporter
-    static_configs:
-      - targets: ["mqtt-exporter:9000"]
-    metric_relabel_configs:
-      - source_labels: [sensor]
-        regex: 'zigbee2mqtt_(.*)'
-        replacement: '$1'
-        target_label: sensor
+sensor_temperature{sensor="bedroom"} 22.3
 ```
 
-Result:
-```
-sensor_temperature{sensor=bedroom"} 22.3
-```
+### Keep metrics long term
 
-## Docker-compose full stack example
+Prometheus is not designed for long-term storage. To keep months or years of sensor data, send it to a long-term store such as [VictoriaMetrics](https://victoriametrics.com/).
 
-This docker-compose aims to share a typical monitoring stack.
+## Preview a conversion
 
-If you need persistent metrics, I would advise using VictoriaMetrics. Of course there are other suitable persistent storage solutions for Prometheus.
-
-[docker-compose.yaml](https://github.com/kpetremann/mqtt-exporter/blob/master/doc/example/docker-compose.yml)
-
-You can also add other cool software such as Home-Assistant.
-
-## CLI interactive test
-
-You can use the test mode to preview the conversion of a topic and payload to Prometheus metrics.
-
-Usage example:
+To see which metrics a message produces without connecting to a broker, run the exporter in test mode and enter a topic and a payload:
 
 ```
-$ python ./exporter.py --test
+$ mqtt-exporter --test
 topic: zigbee2mqtt/0x00157d00032b1234
 payload: {"temperature":26.24,"humidity":45.37}
 
@@ -287,14 +385,14 @@ mqtt_temperature{topic="zigbee2mqtt_0x00157d00032b1234"} 26.24
 mqtt_humidity{topic="zigbee2mqtt_0x00157d00032b1234"} 45.37
 ```
 
+From a clone of the repository, run `python exporter.py --test` instead.
+
 ## Contribute
 
-See [CONTRIBUTING.md](./CONTRIBUTING.md).
+See the [developer guide](CONTRIBUTING.md).
 
-### Support
+## Support
 
-If you like my work, don't hesitate to buy me a coffee :)
+If this project is useful to you, you can [sponsor me on GitHub](https://github.com/sponsors/kpetremann) or buy me a coffee:
 
 <a href="https://www.buymeacoffee.com/kpetremann" target="_blank"><img src="https://cdn.buymeacoffee.com/buttons/v2/default-yellow.png" alt="Buy Me A Coffee" style="height: 60px !important;width: 217px !important;" ></a>
-
-[![](https://img.shields.io/static/v1?label=Sponsor&message=%E2%9D%A4&logo=GitHub&color=%23fe8e86)](https://github.com/sponsors/kpetremann)

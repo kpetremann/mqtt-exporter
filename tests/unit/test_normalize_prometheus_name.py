@@ -2,9 +2,9 @@
 
 import pytest
 
-from mqtt_exporter.main import (
-    _normalize_prometheus_metric_label_name,
+from mqtt_exporter.metrics import (
     _normalize_prometheus_metric_name,
+    normalize_prometheus_metric_label_name,
 )
 
 
@@ -36,5 +36,5 @@ def test_normalize_prometheus_metric_name():
     ],
 )
 def test_normalize_prometheus_metric_label_name(candidate, wanted):
-    """Test _normalize_prometheus_metric_label_name."""
-    assert _normalize_prometheus_metric_label_name(candidate) == wanted
+    """Test normalize_prometheus_metric_label_name."""
+    assert normalize_prometheus_metric_label_name(candidate) == wanted

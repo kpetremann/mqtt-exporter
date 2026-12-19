@@ -1,7 +1,7 @@
 """Functional tests of metrics parsing."""
 
-from mqtt_exporter import main
-from mqtt_exporter.main import PromMetricId, _parse_metrics
+from mqtt_exporter import metrics
+from mqtt_exporter.metrics import PromMetricId, parse_metrics
 
 
 def test_parse_metrics__nested_with_dash_in_metric_name():
@@ -20,14 +20,14 @@ def test_parse_metrics__nested_with_dash_in_metric_name():
         "TempUnit": "C",
     }
 
-    _parse_metrics(parsed_payload, parsed_topic, original_topic, "dummy_client_id")
+    parse_metrics(parsed_payload, parsed_topic, original_topic, "dummy_client_id")
 
 
 def test_metrics_escaping():
     """Verify that all keys are escaped properly."""
-    main.prom_metrics = {}
-    main.last_seen.clear()
-    main.metric_refs.clear()
+    metrics.prom_metrics = {}
+    metrics.last_seen.clear()
+    metrics.topic_series.clear()
     original_topic = "test/topic"
     parsed_topic = "test_topic"
     parsed_payload = {
@@ -35,22 +35,21 @@ def test_metrics_escaping():
         "test_value-b": 37,
         "test_value c": 13,
     }
-    # pylama: ignore=W0212
-    main._parse_metrics(parsed_payload, parsed_topic, original_topic, "dummy_client_id")
+    metrics.parse_metrics(parsed_payload, parsed_topic, original_topic, "dummy_client_id")
 
-    assert PromMetricId("mqtt_test_value_a") in main.prom_metrics
-    assert PromMetricId("mqtt_test_value_b") in main.prom_metrics
-    assert PromMetricId("mqtt_test_value_c") in main.prom_metrics
+    assert PromMetricId("mqtt_test_value_a") in metrics.prom_metrics
+    assert PromMetricId("mqtt_test_value_b") in metrics.prom_metrics
+    assert PromMetricId("mqtt_test_value_c") in metrics.prom_metrics
 
 
 def test_parse_metrics__value_is_list():
     """Verify if list recursion works properly."""
-    main.prom_metrics = {}
-    main.last_seen.clear()
-    main.metric_refs.clear()
+    metrics.prom_metrics = {}
+    metrics.last_seen.clear()
+    metrics.topic_series.clear()
     original_topic = "test/topic"
     parsed_topic = "test_topic"
     parsed_payload = {"test_value": [1, 2]}
-    main._parse_metrics(parsed_payload, parsed_topic, original_topic, "dummy_client_id")
-    assert PromMetricId("mqtt_test_value_0") in main.prom_metrics
-    assert PromMetricId("mqtt_test_value_1") in main.prom_metrics
+    metrics.parse_metrics(parsed_payload, parsed_topic, original_topic, "dummy_client_id")
+    assert PromMetricId("mqtt_test_value_0") in metrics.prom_metrics
+    assert PromMetricId("mqtt_test_value_1") in metrics.prom_metrics

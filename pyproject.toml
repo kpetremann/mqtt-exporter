@@ -3,23 +3,24 @@ name = "mqtt-exporter"
 version = "1.12.1"
 description = "Simple generic MQTT Prometheus exporter for IoT working out of the box"
 readme = "README.md"
-license = { text = "MIT License" }
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.10"
 authors = [
     { name = "Kevin Petremann", email = "kpetrem@gmail.com" },
 ]
 keywords = ["iot", "mqtt", "prometheus"]
 classifiers = [
   "Development Status :: 5 - Production/Stable",
-  "License :: OSI Approved :: MIT License",
   "Programming Language :: Python :: 3",
   "Programming Language :: Python :: 3.10",
   "Programming Language :: Python :: 3.11",
   "Programming Language :: Python :: 3.12",
 ]
-dynamic = ["dependencies"]
-
-[tool.setuptools.dynamic]
-dependencies = { file = ["requirements/base.txt"] }
+dependencies = [
+    "paho-mqtt>=2.1",
+    "prometheus-client>=0.24",
+]
 
 [project.urls]
 Homepage = "https://github.com/kpetremann/mqtt-exporter"
@@ -27,18 +28,22 @@ Homepage = "https://github.com/kpetremann/mqtt-exporter"
 [project.scripts]
 mqtt-exporter = "mqtt_exporter.main:main_mqtt_exporter"
 
-[tool.setuptools]
-packages = ["mqtt_exporter"]
+[dependency-groups]
+dev = [
+    "pdbpp",
+    "pre-commit",
+    "pytest",
+    "pytest-mock",
+    "ruff",
+    "ty",
+]
 
-[tool.black]
-line-length = 100
-exclude = "venv/"
+[build-system]
+requires = ["uv_build>=0.14,<0.15"]
+build-backend = "uv_build"
 
-[tool.isort]
-profile = "black"
-multi_line_output = 3
-skip_gitignore = true
-skip = ".bzr,.direnv,.eggs,.git,.hg,.mypy_cache,.nox,.pants.d,.svn,.tox,.venv,_build,buck-out,build,dist,node_modules,venv,migrations,urls.py"
+[tool.uv.build-backend]
+module-root = ""
 
 [tool.ruff]
 line-length = 100
@@ -53,10 +58,11 @@ select = [
     "C4",    # flake8-comprehensions
     "G",     # flake8-logging-format
     "S",     # bandit
-    "PL"     # pylint
+    "PL",    # pylint
+    "I",     # isort
 ]
 ignore = [
-    "E501",     # line too long, handled by black
+    "E501",     # line too long, handled by ruff format
     "C901",     # function is too complex
     "PLR2004",  # magic value used in comparison
     "PLR1711",  # useless `return` statement at end of function
@@ -73,16 +79,3 @@ pylint.max-args = 10
 [tool.ruff.lint.per-file-ignores]
 "__init__.py" = ["F401"]
 "tests/*.py" = ["E402", "S", "PL"]
-
-[tool.mypy]
-# error whenever it encounters a function definition without type annotations
-disallow_untyped_defs = true
-# error whenever a function with type annotations calls a function defined without annotations
-disallow_untyped_calls = true
-# stop treating arguments with a None default value as having an implicit Optional type
-no_implicit_optional = true
-# error whenever your code uses an unnecessary cast that can safely be removed
-warn_redundant_casts = true
-
-[tool.pytest.ini_options]
-asyncio_mode = "strict"

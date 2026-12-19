@@ -1,14 +1,23 @@
 repos:
-  - repo: https://github.com/psf/black
-    rev: 21.7b0
+  - repo: https://github.com/astral-sh/uv-pre-commit
+    rev: 0.14.0
     hooks:
-      - id: black
-  - repo: https://github.com/gvanderest/pylama-pre-commit
-    rev: 0.1.2
+      - id: uv-lock
+  - repo: local
     hooks:
-      - id: pylama
-  - repo: https://github.com/pycqa/isort
-    rev: 5.9.2
-    hooks:
-      - id: isort
-        name: isort
+      - id: ruff-check
+        name: ruff check
+        entry: uv run --frozen ruff check --fix
+        language: system
+        types: [python]
+      - id: ruff-format
+        name: ruff format
+        entry: uv run --frozen ruff format
+        language: system
+        types: [python]
+      - id: ty
+        name: ty check
+        entry: uv run --frozen ty check
+        language: system
+        types: [python]
+        pass_filenames: false

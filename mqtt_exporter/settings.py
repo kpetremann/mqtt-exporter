@@ -85,7 +85,7 @@ KEEP_FULL_TOPIC = os.getenv("KEEP_FULL_TOPIC", "False").lower() == "true"
 
 # State value mappings - can be extended via STATE_VALUES environment variable
 # Format: "KEY1=VALUE1,KEY2=VALUE2" (e.g., "OPEN=1,CLOSED=0,LOCKED=1,UNLOCKED=0")
-DEFAULT_STATE_VALUES = {
+DEFAULT_STATE_VALUES: dict[str, float] = {
     "ON": 1,
     "OFF": 0,
     "TRUE": 1,
@@ -108,7 +108,7 @@ if custom_states:
         LOG.warning("Failed to parse STATE_VALUES environment variable: %s", e)
 
 
-def mqtt_metrics_expire_sweep_interval_seconds() -> int:
+def expiry_sweep_interval() -> int:
     """Seconds between TTL sweeps when MQTT_METRICS_EXPIRE_SECONDS is enabled."""
     if MQTT_METRICS_EXPIRE_SECONDS is None:
         return 30
