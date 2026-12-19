@@ -16,9 +16,7 @@ This helps maintain transparency and review quality.
 
 Please add/adapt **unit tests** for new features or bug fixes.
 
-Before pushing a commit, run:
-  * `ruff format` and `ruff check --select I --fix` to format the code and sort imports (or `invoke reformat`)
-  * `ruff check` to run all linters
+Before pushing a commit, run the checks described in [Run the checks](#run-the-checks).
 
 ## Coding style
 
@@ -31,8 +29,43 @@ Follow usual best practices:
 
 ## Dev environment
 
-You can install invoke package on your system and then use it to install environment, run an autoformat or just run the exporter:
+The project uses [uv](https://docs.astral.sh/uv/) to manage Python, dependencies and builds. Dependencies are declared in `pyproject.toml` and pinned in `uv.lock`.
 
-  * `invoke install`: to install virtualenv under .venv/ and install all dev requirements
-  * `invoke reformat`: format the code and sort imports using ruff
-  * `invoke start`: start the app
+### Set up the environment
+
+To create `.venv/` with the app and all dev tools, run:
+
+```sh
+uv sync
+```
+
+To install the Git hooks that run the checks on each commit, run:
+
+```sh
+uv run pre-commit install
+```
+
+### Run the checks
+
+| Check | Command |
+| --- | --- |
+| Format code and sort imports | `uv run ruff format && uv run ruff check --select I --fix` |
+| Lint | `uv run ruff check` |
+| Type check | `uv run ty check` |
+| Tests | `uv run pytest` |
+
+### Run the exporter
+
+```sh
+uv run mqtt-exporter
+```
+
+To parse one message and print the resulting metrics, without connecting to a broker:
+
+```sh
+uv run mqtt-exporter --test
+```
+
+### Change dependencies
+
+To add a runtime dependency, run `uv add <package>`. For a dev tool, run `uv add --dev <package>`. Both commands update `pyproject.toml` and `uv.lock`; commit both files.

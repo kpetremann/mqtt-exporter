@@ -147,7 +147,7 @@ def _is_hubitat_topic(topic: str) -> bool:
 
 
 def parse_message(
-    raw_topic: str, raw_payload: str | bytes
+    raw_topic: str, raw_payload: str | bytes | bytearray
 ) -> tuple[str, dict[Any, Any]] | tuple[None, None]:
     """Parse topic and payload to have exposable information."""
     # parse MQTT payload
