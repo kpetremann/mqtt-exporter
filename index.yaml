@@ -3,6 +3,17 @@ entries:
   mqtt-exporter:
   - apiVersion: v2
     appVersion: latest
+    created: "2026-12-19T12:31:08.439043863Z"
+    description: A Helm chart for the converting and exporting MQTT topics to Prometheus
+      metrics
+    digest: 1f8112a3cb0d7c5657bea1b59f7366c7b1feb129ccf109b3c519f3125e2f1d74
+    name: mqtt-exporter
+    type: application
+    urls:
+    - https://github.com/kpetremann/mqtt-exporter/releases/download/mqtt-exporter-0.1.5/mqtt-exporter-0.1.5.tgz
+    version: 0.1.5
+  - apiVersion: v2
+    appVersion: latest
     created: "2026-05-11T19:06:17.683534402Z"
     description: A Helm chart for the converting and exporting MQTT topics to Prometheus
       metrics
@@ -45,4 +56,4 @@ entries:
     urls:
     - https://github.com/kpetremann/mqtt-exporter/releases/download/mqtt-exporter-0.1.1/mqtt-exporter-0.1.1.tgz
     version: 0.1.1
-generated: "2026-05-11T19:06:17.683552509Z"
+generated: "2026-12-19T12:31:08.439058975Z"
