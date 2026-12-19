@@ -4,23 +4,23 @@ import prometheus_client
 from paho.mqtt.packettypes import PacketTypes
 from paho.mqtt.properties import Properties
 
-from mqtt_exporter import main, settings
-from mqtt_exporter.main import PromMetricId
+from mqtt_exporter import main, metrics, settings
+from mqtt_exporter.metrics import PromMetricId
 
 
 def _reset():
     collectors = list(prometheus_client.REGISTRY._collector_to_names.keys())
     for collector in collectors:
         prometheus_client.REGISTRY.unregister(collector)
-    main.prom_metrics = {}
-    main.last_seen.clear()
-    main.topic_series.clear()
+    metrics.prom_metrics = {}
+    metrics.last_seen.clear()
+    metrics.topic_series.clear()
 
 
 def _exec(client_id, mocker, added_labels):
     _reset()
     settings.MQTT_CLIENT_ID = client_id
-    main._create_msg_counter_metrics()
+    metrics.create_msg_counter_metrics()
     userdata = {"client_id": client_id}
     msg = mocker.Mock()
     msg.topic = "zigbee2mqtt/garage"
@@ -36,10 +36,10 @@ def _exec(client_id, mocker, added_labels):
         expected_label_keys = ()
     main.on_message(None, userdata, msg)
 
-    temperatures = main.prom_metrics[
+    temperatures = metrics.prom_metrics[
         PromMetricId("mqtt_temperatureC", expected_label_keys)
     ].collect()
-    humidity = main.prom_metrics[PromMetricId("mqtt_humidity", expected_label_keys)].collect()
+    humidity = metrics.prom_metrics[PromMetricId("mqtt_humidity", expected_label_keys)].collect()
 
     return temperatures, humidity
 

@@ -5,16 +5,16 @@ from unittest.mock import patch
 import prometheus_client
 from prometheus_client import generate_latest
 
-from mqtt_exporter import main, settings
+from mqtt_exporter import main, metrics, settings
 
 
 def _reset():
     collectors = list(prometheus_client.REGISTRY._collector_to_names.keys())
     for collector in collectors:
         prometheus_client.REGISTRY.unregister(collector)
-    main.prom_metrics = {}
-    main.last_seen.clear()
-    main.topic_series.clear()
+    metrics.prom_metrics = {}
+    metrics.last_seen.clear()
+    metrics.topic_series.clear()
 
 
 def test_metrics_ttl_removes_stale_series(mocker):
@@ -30,13 +30,13 @@ def test_metrics_ttl_removes_stale_series(mocker):
     settings.PARSE_MSG_PAYLOAD = True
 
     try:
-        main._create_msg_counter_metrics()
+        metrics.create_msg_counter_metrics()
         userdata = {"client_id": ""}
         msg = mocker.Mock()
         msg.topic = "zigbee2mqtt/garage"
         msg.payload = '{"temperature": "23.5", "humidity": "40.5"}'
 
-        with patch.object(main.time, "time", return_value=1_000_000.0):
+        with patch.object(metrics.time, "time", return_value=1_000_000.0):
             main.on_message(None, userdata, msg)
 
         text_before = generate_latest().decode()
@@ -44,8 +44,8 @@ def test_metrics_ttl_removes_stale_series(mocker):
         assert 'mqtt_temperature_ts{topic="zigbee2mqtt_garage"}' in text_before
         assert "mqtt_message_total" in text_before
 
-        with patch.object(main.time, "time", return_value=1_000_000.0 + 120.0):
-            main.metrics_ttl_sweep_once()
+        with patch.object(metrics.time, "time", return_value=1_000_000.0 + 120.0):
+            metrics.metrics_ttl_sweep_once()
 
         text_after = generate_latest().decode()
         # Empty metric families still emit HELP/TYPE lines; assert time series samples are gone.
@@ -68,14 +68,14 @@ def test_metrics_ttl_disabled_no_last_seen_updates(mocker):
     settings.PARSE_MSG_PAYLOAD = True
 
     try:
-        main._create_msg_counter_metrics()
+        metrics.create_msg_counter_metrics()
         userdata = {"client_id": ""}
         msg = mocker.Mock()
         msg.topic = "zigbee2mqtt/garage"
         msg.payload = '{"temperature": "23.5"}'
         main.on_message(None, userdata, msg)
-        assert main.last_seen == {}
-        main.metrics_ttl_sweep_once()
+        assert metrics.last_seen == {}
+        metrics.metrics_ttl_sweep_once()
         assert 'mqtt_temperature{topic="zigbee2mqtt_garage"}' in generate_latest().decode()
     finally:
         settings.MQTT_METRICS_EXPIRE_SECONDS = saved_ttl

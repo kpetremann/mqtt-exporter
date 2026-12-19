@@ -3,9 +3,9 @@
 import prometheus_client
 import pytest
 
-from mqtt_exporter import main, settings
+from mqtt_exporter import main, metrics, settings
 from mqtt_exporter.exceptions import MaxMetricsReachedError
-from mqtt_exporter.main import PromMetricId
+from mqtt_exporter.metrics import PromMetricId
 
 
 def _reset():
@@ -13,9 +13,9 @@ def _reset():
     collectors = list(prometheus_client.REGISTRY._collector_to_names.keys())
     for collector in collectors:
         prometheus_client.REGISTRY.unregister(collector)
-    main.prom_metrics = {}
-    main.last_seen.clear()
-    main.topic_series.clear()
+    metrics.prom_metrics = {}
+    metrics.last_seen.clear()
+    metrics.topic_series.clear()
 
 
 def test_max_metrics__unlimited(mocker):
@@ -27,8 +27,8 @@ def test_max_metrics__unlimited(mocker):
     settings.EXPOSE_LAST_SEEN = False
 
     try:
-        main._create_msg_counter_metrics()
-        main.prom_metrics = {}
+        metrics.create_msg_counter_metrics()
+        metrics.prom_metrics = {}
         userdata = {"client_id": "test"}
 
         for i in range(10):
@@ -38,7 +38,7 @@ def test_max_metrics__unlimited(mocker):
             msg.properties = None
             main.on_message(None, userdata, msg)
 
-        assert len(main.prom_metrics) == 10
+        assert len(metrics.prom_metrics) == 10
 
     finally:
         settings.MAX_METRICS = original_max_metrics
@@ -53,8 +53,8 @@ def test_max_metrics__within_limit(mocker):
     settings.EXPOSE_LAST_SEEN = False
 
     try:
-        main._create_msg_counter_metrics()
-        main.prom_metrics = {}
+        metrics.create_msg_counter_metrics()
+        metrics.prom_metrics = {}
         userdata = {"client_id": "test"}
 
         for i in range(3):
@@ -65,10 +65,10 @@ def test_max_metrics__within_limit(mocker):
             main.on_message(None, userdata, msg)
 
         # All 3 metrics should be created successfull
-        assert len(main.prom_metrics) == 3
-        assert PromMetricId("mqtt_metric0", ()) in main.prom_metrics
-        assert PromMetricId("mqtt_metric1", ()) in main.prom_metrics
-        assert PromMetricId("mqtt_metric2", ()) in main.prom_metrics
+        assert len(metrics.prom_metrics) == 3
+        assert PromMetricId("mqtt_metric0", ()) in metrics.prom_metrics
+        assert PromMetricId("mqtt_metric1", ()) in metrics.prom_metrics
+        assert PromMetricId("mqtt_metric2", ()) in metrics.prom_metrics
 
     finally:
         settings.MAX_METRICS = original_max_metrics
@@ -83,8 +83,8 @@ def test_max_metrics__exceeds_limit(mocker):
     settings.EXPOSE_LAST_SEEN = False
 
     try:
-        main._create_msg_counter_metrics()
-        main.prom_metrics = {}
+        metrics.create_msg_counter_metrics()
+        metrics.prom_metrics = {}
         userdata = {"client_id": "test"}
 
         for i in range(3):
@@ -95,7 +95,7 @@ def test_max_metrics__exceeds_limit(mocker):
             main.on_message(None, userdata, msg)
 
         # Should have exactly 3 metrics
-        assert len(main.prom_metrics) == 3
+        assert len(metrics.prom_metrics) == 3
 
         msg = mocker.Mock()
         msg.topic = "test/sensor3"
@@ -103,8 +103,8 @@ def test_max_metrics__exceeds_limit(mocker):
         msg.properties = None
         main.on_message(None, userdata, msg)
 
-        assert len(main.prom_metrics) == 3
-        assert PromMetricId("mqtt_metric3", ()) not in main.prom_metrics
+        assert len(metrics.prom_metrics) == 3
+        assert PromMetricId("mqtt_metric3", ()) not in metrics.prom_metrics
 
     finally:
         settings.MAX_METRICS = original_max_metrics
@@ -119,8 +119,8 @@ def test_max_metrics__existing_metrics_can_be_updated(mocker):
     settings.EXPOSE_LAST_SEEN = False
 
     try:
-        main._create_msg_counter_metrics()
-        main.prom_metrics = {}
+        metrics.create_msg_counter_metrics()
+        metrics.prom_metrics = {}
         userdata = {"client_id": "test"}
 
         msg = mocker.Mock()
@@ -129,7 +129,7 @@ def test_max_metrics__existing_metrics_can_be_updated(mocker):
         msg.properties = None
         main.on_message(None, userdata, msg)
 
-        assert len(main.prom_metrics) == 2
+        assert len(metrics.prom_metrics) == 2
 
         msg = mocker.Mock()
         msg.topic = "test/sensor"
@@ -137,12 +137,12 @@ def test_max_metrics__existing_metrics_can_be_updated(mocker):
         msg.properties = None
         main.on_message(None, userdata, msg)
 
-        assert len(main.prom_metrics) == 2
+        assert len(metrics.prom_metrics) == 2
 
-        metric1 = main.prom_metrics[PromMetricId("mqtt_metric1", ())].collect()
+        metric1 = metrics.prom_metrics[PromMetricId("mqtt_metric1", ())].collect()
         assert metric1[0].samples[0].value == 10.0
 
-        metric2 = main.prom_metrics[PromMetricId("mqtt_metric2", ())].collect()
+        metric2 = metrics.prom_metrics[PromMetricId("mqtt_metric2", ())].collect()
         assert metric2[0].samples[0].value == 20.0
 
     finally:
@@ -158,22 +158,22 @@ def test_max_metrics__direct_exception():
     settings.EXPOSE_LAST_SEEN = False
 
     try:
-        main.prom_metrics = {}
+        metrics.prom_metrics = {}
 
         metric1 = PromMetricId("test_metric_1", ())
         metric2 = PromMetricId("test_metric_2", ())
-        main._create_prometheus_metric(metric1)
-        main._create_prometheus_metric(metric2)
+        metrics._create_prometheus_metric(metric1)
+        metrics._create_prometheus_metric(metric2)
 
-        assert len(main.prom_metrics) == 2
+        assert len(metrics.prom_metrics) == 2
 
         # Try to create a third metric - should raise exception
         metric3 = PromMetricId("test_metric_3", ())
         with pytest.raises(MaxMetricsReachedError) as exc_info:
-            main._create_prometheus_metric(metric3)
+            metrics._create_prometheus_metric(metric3)
 
         assert "metric limit reached" in str(exc_info.value).lower()
-        assert len(main.prom_metrics) == 2
+        assert len(metrics.prom_metrics) == 2
 
     finally:
         settings.MAX_METRICS = original_max_metrics

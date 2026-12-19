@@ -5,127 +5,17 @@ import argparse
 import fnmatch
 import json
 import logging
-import re
 import signal
 import ssl
 import sys
-import threading
-import time
-from collections import defaultdict
-from dataclasses import dataclass
 
 import paho.mqtt.client as mqtt
-from prometheus_client import (
-    REGISTRY,
-    Counter,
-    Gauge,
-    generate_latest,
-    start_http_server,
-    validation,
-)
+from prometheus_client import REGISTRY, generate_latest, start_http_server
 
-from mqtt_exporter import settings
-from mqtt_exporter.exceptions import MaxMetricsReachedError
+from mqtt_exporter import message, metrics, settings
 
 logging.basicConfig(level=settings.LOG_LEVEL)
 LOG = logging.getLogger("mqtt-exporter")
-
-ZIGBEE2MQTT_AVAILABILITY_SUFFIX = "/availability"
-
-
-@dataclass(frozen=True)
-class PromMetricId:
-    name: str
-    labels: tuple = ()
-
-    @property
-    def ts_id(self) -> "PromMetricId":
-        """Id of the companion metric holding the timestamp of the last update."""
-        return PromMetricId(f"{self.name}_ts", self.labels)
-
-
-# A time series: its metric and its label values, in the order of the Gauge label names.
-SeriesKey = tuple[PromMetricId, tuple]
-
-# global variables
-topic_series: dict[str, set[SeriesKey]] = defaultdict(set)  # MQTT topic -> series it feeds
-prom_metrics: dict[PromMetricId, Gauge] = {}
-message_counter = None
-
-metrics_lock = threading.RLock()
-# unix time of the last payload update of each series; only filled when TTL is enabled
-last_seen: dict[SeriesKey, float] = {}
-
-
-def _remove_series(series: SeriesKey) -> None:
-    """Remove a series and its timestamp companion (caller must hold metrics_lock)."""
-    prom_metric_id, label_values = series
-    for gauge_id in (prom_metric_id, prom_metric_id.ts_id):
-        gauge = prom_metrics.get(gauge_id)
-        if gauge is not None:
-            gauge.remove(*label_values)
-    last_seen.pop(series, None)
-
-
-def _expire_stale_series() -> None:
-    if settings.MQTT_METRICS_EXPIRE_SECONDS is None:
-        return
-    now = time.time()
-    ttl = settings.MQTT_METRICS_EXPIRE_SECONDS
-    stale = {series for series, ts in last_seen.items() if now - ts >= ttl}
-    for series in stale:
-        _remove_series(series)
-        LOG.debug("expired stale metric series %s", series)
-
-    for topic in list(topic_series):
-        topic_series[topic] -= stale
-        if not topic_series[topic]:
-            del topic_series[topic]
-
-
-def _metrics_ttl_sweep_loop() -> None:
-    interval = settings.expiry_sweep_interval()
-    while True:
-        try:
-            with metrics_lock:
-                _expire_stale_series()
-        except Exception:
-            LOG.exception("metric TTL sweep failed")
-        time.sleep(interval)
-
-
-def metrics_ttl_sweep_once() -> None:
-    """Run a single TTL sweep (used by tests)."""
-    with metrics_lock:
-        _expire_stale_series()
-
-
-def _start_metrics_ttl_sweep_thread() -> None:
-    if settings.MQTT_METRICS_EXPIRE_SECONDS is None:
-        return
-    t = threading.Thread(target=_metrics_ttl_sweep_loop, name="mqtt-exporter-ttl", daemon=True)
-    t.start()
-    LOG.info(
-        "metric TTL enabled: expire after %s s, sweep every %s s",
-        settings.MQTT_METRICS_EXPIRE_SECONDS,
-        settings.expiry_sweep_interval(),
-    )
-
-
-def _create_msg_counter_metrics():
-    global message_counter  # noqa: PLW0603
-    if settings.MQTT_EXPOSE_CLIENT_ID:
-        message_counter = Counter(  # noqa: PLW0603
-            f"{settings.PREFIX}message_total",
-            "Counter of received messages",
-            [settings.TOPIC_LABEL, "client_id"],
-        )
-    else:
-        message_counter = Counter(  # noqa: PLW0603
-            f"{settings.PREFIX}message_total",
-            "Counter of received messages",
-            [settings.TOPIC_LABEL],
-        )
 
 
 def on_connect(client, _, __, reason_code, properties):
@@ -143,378 +33,18 @@ def on_connect(client, _, __, reason_code, properties):
         LOG.error("MQTT %s", mqtt.connack_string(reason_code))
 
 
-def _normalize_prometheus_metric_name(prom_metric_name):
-    """Transform an invalid prometheus metric to a valid one.
-
-    https://prometheus.io/docs/concepts/data_model/#metric-names-and-labels
-    """
-    if validation.METRIC_NAME_RE.match(prom_metric_name):
-        return prom_metric_name
-
-    # clean invalid characters
-    prom_metric_name = re.sub(r"[^a-zA-Z0-9_:]", "", prom_metric_name)
-
-    # ensure to start with valid character
-    if not re.match(r"^[a-zA-Z_:]", prom_metric_name):
-        prom_metric_name = ":" + prom_metric_name
-
-    return prom_metric_name
-
-
-def _normalize_prometheus_metric_label_name(prom_metric_label_name):
-    """Transform an invalid prometheus metric to a valid one.
-
-    https://prometheus.io/docs/concepts/data_model/#metric-names-and-labels
-    """
-    # clean invalid characters
-    prom_metric_label_name = re.sub(r"[^a-zA-Z0-9_]", "", prom_metric_label_name)
-
-    # ensure to start with valid character
-    if not re.match(r"^[a-zA-Z_]", prom_metric_label_name):
-        prom_metric_label_name = "_" + prom_metric_label_name
-    if prom_metric_label_name.startswith("__"):
-        prom_metric_label_name = prom_metric_label_name[1:]
-
-    return prom_metric_label_name
-
-
-def _create_prometheus_metric(prom_metric_id):
-    """Create Prometheus metric if does not exist."""
-    with metrics_lock:
-        if prom_metric_id in prom_metrics:
-            return
-
-        if settings.MAX_METRICS > 0 and len(prom_metrics) >= settings.MAX_METRICS:
-            raise MaxMetricsReachedError(
-                f"metric limit reached ({settings.MAX_METRICS}): cannot create new metric {prom_metric_id}"
-            )
-
-        labels = [settings.TOPIC_LABEL]
-        if settings.MQTT_EXPOSE_CLIENT_ID:
-            labels.append("client_id")
-        labels.extend(prom_metric_id.labels)
-
-        prom_metrics[prom_metric_id] = Gauge(
-            prom_metric_id.name, "metric generated from MQTT message.", labels
-        )
-        if settings.EXPOSE_LAST_SEEN:
-            ts_metric_id = prom_metric_id.ts_id
-            prom_metrics[ts_metric_id] = Gauge(
-                ts_metric_id.name, "timestamp of metric generated from MQTT message.", labels
-            )
-
-        LOG.info("creating prometheus metric: %s", prom_metric_id)
-
-
-def _add_prometheus_sample(series: SeriesKey, metric_value, original_topic):
-    """Set the value of a series, creating its metric if needed."""
-    prom_metric_id, label_values = series
-    with metrics_lock:
-        _create_prometheus_metric(prom_metric_id)
-        prom_metrics[prom_metric_id].labels(*label_values).set(metric_value)
-        topic_series[original_topic].add(series)
-
-        if settings.EXPOSE_LAST_SEEN:
-            prom_metrics[prom_metric_id.ts_id].labels(*label_values).set(int(time.time()))
-
-        if settings.MQTT_METRICS_EXPIRE_SECONDS is not None:
-            last_seen[series] = time.time()
-
-    LOG.debug("new value for %s: %s", prom_metric_id, metric_value)
-
-
-def _parse_metric(value):
-    """Attempt to parse the value and extract a number out of it.
-
-    Note that `value` is untrusted input at this point.
-
-    Raise ValueError is the value can't be parsed.
-    """
-    if isinstance(value, (int, float)):
-        return value
-
-    if isinstance(value, bytes):
-        value = value.decode()
-
-    if isinstance(value, str):
-        value = value.upper()
-
-        # Handling of switches whose state is reported as ON/OFF
-        if value in settings.STATE_VALUES:
-            return settings.STATE_VALUES[value]
-
-        # Last ditch effort, we got a string, let's try to cast it
-        return float(value)
-
-    # We were not able to extract anything, let's bubble it up.
-    raise ValueError(f"Can't parse '{value}' to a number.")
-
-
-def _flatten_payload(payload, prefix=""):
-    """Yield (name, value) for each number in the payload, walking nested dicts and lists."""
-    for key, value in payload.items():
-        if isinstance(value, list):
-            LOG.debug("parsing list %s: %s", key, value)
-            yield from _flatten_payload(dict(enumerate(value)), f"{prefix}{key}_")
-            continue
-
-        if isinstance(value, dict):
-            LOG.debug("parsing dict %s: %s", key, value)
-            yield from _flatten_payload(value, f"{prefix}{key}_")
-            continue
-
-        try:
-            yield f"{prefix}{key}", _parse_metric(value)
-        except ValueError as err:
-            LOG.debug("Failed to convert %s: %s", key, err)
-
-
-def _prometheus_metric_name(name):
-    """Build a valid Prometheus metric name from a payload key path."""
-    prom_metric_name = (
-        f"{settings.PREFIX}{name}".replace(".", "")
-        .replace(" ", "_")
-        .replace("-", "_")
-        .replace("/", "_")
-    )
-    prom_metric_name = re.sub(r"\((.*?)\)", "", prom_metric_name)
-    return _normalize_prometheus_metric_name(prom_metric_name)
-
-
-def _parse_metrics(payload, topic, original_topic, client_id, labels=None):
-    """Expose each number found in the payload as a Prometheus series."""
-    if labels is None:
-        labels = {}
-    label_keys = tuple(sorted(labels))
-
-    label_values = [topic]
-    if settings.MQTT_EXPOSE_CLIENT_ID:
-        label_values.append(client_id)
-    label_values.extend(labels[key] for key in label_keys)
-
-    for name, metric_value in _flatten_payload(payload):
-        prom_metric_id = PromMetricId(_prometheus_metric_name(name), label_keys)
-        try:
-            _add_prometheus_sample(
-                (prom_metric_id, tuple(label_values)), metric_value, original_topic
-            )
-        except (ValueError, MaxMetricsReachedError) as error:
-            LOG.error("unable to create prometheus metric '%s': %s", prom_metric_id, error)
-            return
-
-
-def _normalize_name_in_topic_msg(topic, payload):
-    """Normalize message to classic topic payload format.
-
-    Used when payload is containing only the value, and the sensor metric name is in the topic.
-
-    Used for:
-    - Shelly sensors
-    - Custom integration with single value
-
-    Warning: only support when the last item in the topic is the actual metric name
-
-    Example:
-    Shelly integrated topic and payload differently than usually (Aqara)
-    * topic: shellies/room/sensor/temperature
-    * payload: 20.00
-    """
-    parts = topic.split("/")
-    payload_dict = {}
-
-    # Shellies format
-    try:
-        if settings.KEEP_FULL_TOPIC:  # options instead of hardcoded length
-            topic = "/".join(parts[:-1]).lower()
-        else:
-            topic = f"{parts[0]}/{parts[1]}".lower()
-
-        payload_dict = {parts[-1]: payload}  # usually the last element is the type of sensor
-    except IndexError:
-        pass
-
-    return topic, payload_dict
-
-
-def _normalize_zwave2mqtt_format(topic, payload):
-    """Normalize zwave2mqtt format.
-
-    Example:
-    zwave/BackRoom/Multisensor/sensor_multilevel/endpoint_0/Air_temperature
-    zwave/Stereo/PowerStrip/status
-
-    Only supports named topics or at least when endpoint_ is defined:
-    <mqtt_prefix>/<?node_location>/<node_name>/<class_name>/<endpoint>/<propertyName>/<propertyKey>
-    """
-    if "node_info" in topic or "endpoint_" not in topic:
-        return topic, {}
-
-    if not isinstance(payload, dict) or "value" not in payload:
-        return topic, {}
-
-    parts = topic.split("/")
-
-    # the endpoint location permits to differentiate the properties from the sensor ID
-    properties_index = [i for i, k in enumerate(parts) if k.startswith("endpoint_")][0] + 1
-
-    topic = "/".join(parts[:properties_index]).lower()
-    properties = "_".join(parts[properties_index:])
-    payload_dict = {properties.lower(): payload["value"]}
-
-    return topic, payload_dict
-
-
-def _normalize_esphome_format(topic, payload):
-    """Normalize esphome format.
-
-    Example:
-    esphome/sensor/temperature/state
-
-    Only supports default state_topic:
-    <topic_prefix>/<component_type>/<component_name>/state
-    """
-    parts = topic.split("/")
-
-    topic = f"{parts[0].lower()}/{parts[1].lower()}"
-    payload_dict = {parts[-2]: payload}
-    return topic, payload_dict
-
-
-def _normalize_hubitat_format(topic, payload):
-    """Normalize hubitat format.
-
-    Example:
-    hubitat/hub1/some room/temperature/value
-    """
-    parts = topic.split("/")
-
-    if len(parts) < 3:
-        return topic, payload
-
-    topic = f"{parts[0].lower()}_{parts[1].lower()}_{parts[2].lower()}"
-    payload_dict = {parts[-2]: payload}
-    return topic, payload_dict
-
-
-def _normalize_meshtastic_format(topic, payload):
-    """Normalize Meshtastic message.
-
-    i.e. msh/EU_868/2/json/LongFast/!ba0dd62c
-    doc: https://meshtastic.org/docs/software/integrations/mqtt/#mqtt-topics
-    """
-    if "from" not in payload:
-        LOG.warning("missing 'from' in meshtastic payload")
-        return topic, payload
-
-    if "json" not in topic:
-        LOG.warning("Meshtastic protobuf not supported")
-        return topic, payload
-
-    parts = topic.split("/")
-    if len(parts) == 6:
-        topic = f"{parts[1].lower()}_{parts[5].lower().strip('!')}"
-
-    topic = f"{topic}/{payload['from']}"
-    payload = payload["payload"]
-    return topic, payload
-
-
-def _is_esphome_topic(topic):
-    for prefix in settings.ESPHOME_TOPIC_PREFIXES:
-        if prefix and topic.startswith(prefix):
-            return True
-
-    return False
-
-
-def _is_hubitat_topic(topic):
-    for prefix in settings.HUBITAT_TOPIC_PREFIXES:
-        if prefix and topic.startswith(prefix):
-            return True
-
-    return False
-
-
-def _parse_message(raw_topic, raw_payload):
-    """Parse topic and payload to have exposable information."""
-    # parse MQTT payload
-    try:
-        if not isinstance(raw_payload, str):
-            raw_payload = raw_payload.decode(json.detect_encoding(raw_payload))
-    except UnicodeDecodeError as err:
-        LOG.debug('encountered undecodable payload: "%s" (%s)', raw_payload, err)
-        return None, None
-
-    if raw_payload in settings.STATE_VALUES:
-        payload = settings.STATE_VALUES[raw_payload]
-    else:
-        try:
-            payload = json.loads(raw_payload)
-        except json.JSONDecodeError as err:
-            LOG.debug('failed to parse payload as JSON: "%s" (%s)', raw_payload, err)
-            return None, None
-
-    if raw_topic.startswith(settings.ZWAVE_TOPIC_PREFIX):
-        topic, payload = _normalize_zwave2mqtt_format(raw_topic, payload)
-    elif raw_topic.startswith(settings.MESHTASTIC_TOPIC_PREFIX):
-        topic, payload = _normalize_meshtastic_format(raw_topic, payload)
-    elif _is_hubitat_topic(raw_topic):
-        topic, payload = _normalize_hubitat_format(raw_topic, payload)
-    elif _is_esphome_topic(raw_topic):
-        topic, payload = _normalize_esphome_format(raw_topic, payload)
-    elif not isinstance(payload, dict):
-        topic, payload = _normalize_name_in_topic_msg(raw_topic, payload)
-    else:
-        topic = raw_topic
-
-    # handle device availability (only support non-legacy mode)
-    if settings.ZIGBEE2MQTT_AVAILABILITY:
-        if topic.endswith(ZIGBEE2MQTT_AVAILABILITY_SUFFIX) and "state" in payload:
-            # move availability suffix added by Zigbee2MQTT from topic to payload
-            # the goal is to have this kind of metric:
-            #   mqtt_zigbee_availability{sensor="zigbee2mqtt_garage"} = 1.0
-            topic = topic[: -len(ZIGBEE2MQTT_AVAILABILITY_SUFFIX)]
-            payload = {"zigbee_availability": payload["state"]}
-
-    # parse MQTT topic
-    try:
-        # handle nested topic
-        topic = topic.replace("/", "_")
-    except UnicodeDecodeError:
-        LOG.debug('encountered undecodable topic: "%s"', raw_topic)
-        return None, None
-
-    # handle unconverted payload
-    if not isinstance(payload, dict):
-        LOG.debug('failed to parse: topic "%s" payload "%s"', raw_topic, payload)
-        return None, None
-
-    return topic, payload
-
-
-def _parse_properties(properties):
-    """Convert MQTTv5 properties to a dict."""
-    if not hasattr(properties, "UserProperty"):
-        return {}
-
-    return {
-        _normalize_prometheus_metric_label_name(key): value
-        for key, value in properties.UserProperty
-    }
-
-
 def _zigbee2mqtt_rename(msg):
     """Remove the series of a renamed Zigbee2MQTT device."""
     payload = json.loads(msg.payload)
     old_topic = f"zigbee2mqtt/{payload['data']['from']}"
     old_topics = [old_topic]
     if settings.ZIGBEE2MQTT_AVAILABILITY:
-        old_topics.append(f"{old_topic}{ZIGBEE2MQTT_AVAILABILITY_SUFFIX}")
+        old_topics.append(f"{old_topic}{message.ZIGBEE2MQTT_AVAILABILITY_SUFFIX}")
 
-    with metrics_lock:
+    with metrics.metrics_lock:
         for topic in old_topics:
-            for series in topic_series.pop(topic, set()):
-                _remove_series(series)
+            for series in metrics.topic_series.pop(topic, set()):
+                metrics.remove_series(series)
 
 
 def on_message(_, userdata, msg):
@@ -532,25 +62,27 @@ def on_message(_, userdata, msg):
     if settings.LOG_MQTT_MESSAGE:
         LOG.debug("New message from MQTT: %s - %s", msg.topic, msg.payload)
 
-    topic, payload = _parse_message(msg.topic, msg.payload)
+    topic, payload = message.parse_message(msg.topic, msg.payload)
 
     if not topic or not payload:
         return
 
     if settings.MQTT_V5_PROTOCOL:
-        additional_labels = _parse_properties(msg.properties)
+        additional_labels = message.parse_properties(msg.properties)
     else:
         additional_labels = {}
 
     if settings.PARSE_MSG_PAYLOAD:
-        _parse_metrics(payload, topic, msg.topic, userdata["client_id"], labels=additional_labels)
+        metrics.parse_metrics(
+            payload, topic, msg.topic, userdata["client_id"], labels=additional_labels
+        )
 
     # increment received message counter
     labels = {settings.TOPIC_LABEL: topic}
     if settings.MQTT_EXPOSE_CLIENT_ID:
         labels["client_id"] = userdata["client_id"]
 
-    message_counter.labels(**labels).inc()
+    metrics.message_counter.labels(**labels).inc()
 
 
 def run():
@@ -606,7 +138,7 @@ def run():
         client.disconnect()
         sys.exit(0)
 
-    _create_msg_counter_metrics()
+    metrics.create_msg_counter_metrics()
     signal.signal(signal.SIGTERM, stop_request)
     signal.signal(signal.SIGINT, stop_request)
 
@@ -620,7 +152,7 @@ def run():
         client_capath=settings.PROMETHEUS_CA_DIR,
     )
 
-    _start_metrics_ttl_sweep_thread()
+    metrics.start_metrics_ttl_sweep_thread()
 
     # define mqtt client
     client.on_connect = on_connect
@@ -655,10 +187,10 @@ def main_mqtt_exporter():
 
         print("## Debug ##\n")
         original_topic = topic
-        topic, payload = _parse_message(topic, payload)
+        topic, payload = message.parse_message(topic, payload)
         print(f"parsed to: {topic} {payload}")
 
-        _parse_metrics(payload, topic, original_topic, "", labels=None)
+        metrics.parse_metrics(payload, topic, original_topic, "", labels=None)
         print("\n## Result ##\n")
         print(str(generate_latest().decode("utf-8")))
     else:
