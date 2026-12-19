@@ -38,81 +38,33 @@ class PromMetricId:
     name: str
     labels: tuple = ()
 
+    @property
+    def ts_id(self) -> "PromMetricId":
+        """Id of the companion metric holding the timestamp of the last update."""
+        return PromMetricId(f"{self.name}_ts", self.labels)
+
+
+# A time series: its metric and its label values, in the order of the Gauge label names.
+SeriesKey = tuple[PromMetricId, tuple]
 
 # global variables
-metric_refs: dict[str, list[tuple]] = defaultdict(list)
+metric_refs: dict[str, set[SeriesKey]] = defaultdict(set)  # MQTT topic -> series it feeds
 prom_metrics: dict[PromMetricId, Gauge] = {}
 prom_msg_counter = None
 
 metrics_lock = threading.RLock()
-# (PromMetricId, label_values_tuple) -> unix time of last payload update; primary metrics only
-last_seen: dict[tuple[PromMetricId, tuple], float] = {}
+# unix time of the last payload update of each series; only filled when TTL is enabled
+last_seen: dict[SeriesKey, float] = {}
 
 
-def _ordered_label_values(labels: dict, prom_metric_id: PromMetricId) -> tuple:
-    """Label values in the same order as the Gauge constructor for this metric."""
-    parts = [labels[settings.TOPIC_LABEL]]
-    if settings.MQTT_EXPOSE_CLIENT_ID:
-        parts.append(labels["client_id"])
-    for key in prom_metric_id.labels:
-        parts.append(labels[key])
-    return tuple(parts)
-
-
-def _last_seen_store_key(prom_metric_id: PromMetricId, labels: dict) -> tuple[PromMetricId, tuple]:
-    """Map a metric ref (including *_ts) to the last_seen dict key."""
-    if prom_metric_id.name.endswith("_ts"):
-        primary = PromMetricId(prom_metric_id.name[:-3], prom_metric_id.labels)
-        return (primary, _ordered_label_values(labels, primary))
-    return (prom_metric_id, _ordered_label_values(labels, prom_metric_id))
-
-
-def _prune_metric_refs_for_series(prom_metric_id: PromMetricId, labels: dict) -> None:
-    """Drop metric_refs entries for this primary metric and its optional *_ts companion."""
-    ts_id = None
-    if settings.EXPOSE_LAST_SEEN:
-        ts_id = PromMetricId(f"{prom_metric_id.name}_ts", prom_metric_id.labels)
-
-    for samples in metric_refs.values():
-        samples[:] = [
-            s
-            for s in samples
-            if not (
-                isinstance(s[1], dict)
-                and s[1] == labels
-                and (s[0] == prom_metric_id or (ts_id is not None and s[0] == ts_id))
-            )
-        ]
-
-
-def _remove_prometheus_series_for_ttl(prom_metric_id: PromMetricId, label_values: tuple) -> None:
-    """Remove one time series from the registry and bookkeeping (caller must hold metrics_lock)."""
-    try:
-        prom_metrics[prom_metric_id].remove(*label_values)
-    except KeyError:
-        pass
-
-    if settings.EXPOSE_LAST_SEEN:
-        ts_metric_id = PromMetricId(f"{prom_metric_id.name}_ts", prom_metric_id.labels)
-        if ts_metric_id in prom_metrics:
-            try:
-                prom_metrics[ts_metric_id].remove(*label_values)
-            except KeyError:
-                pass
-
-    labels_dict = {
-        settings.TOPIC_LABEL: label_values[0],
-    }
-    i = 1
-    if settings.MQTT_EXPOSE_CLIENT_ID:
-        labels_dict["client_id"] = label_values[i]
-        i += 1
-    for key in prom_metric_id.labels:
-        labels_dict[key] = label_values[i]
-        i += 1
-
-    _prune_metric_refs_for_series(prom_metric_id, labels_dict)
-    last_seen.pop((prom_metric_id, label_values), None)
+def _remove_series(series: SeriesKey) -> None:
+    """Remove a series and its timestamp companion (caller must hold metrics_lock)."""
+    prom_metric_id, label_values = series
+    for gauge_id in (prom_metric_id, prom_metric_id.ts_id):
+        gauge = prom_metrics.get(gauge_id)
+        if gauge is not None:
+            gauge.remove(*label_values)
+    last_seen.pop(series, None)
 
 
 def _metrics_ttl_sweep_unlocked() -> None:
@@ -120,10 +72,15 @@ def _metrics_ttl_sweep_unlocked() -> None:
         return
     now = time.time()
     ttl = settings.MQTT_METRICS_EXPIRE_SECONDS
-    stale = [k for k, ts in last_seen.items() if now - ts >= ttl]
-    for prom_metric_id, label_values in stale:
-        _remove_prometheus_series_for_ttl(prom_metric_id, label_values)
-        LOG.debug("expired stale metric series %s %s", prom_metric_id, label_values)
+    stale = {series for series, ts in last_seen.items() if now - ts >= ttl}
+    for series in stale:
+        _remove_series(series)
+        LOG.debug("expired stale metric series %s", series)
+
+    for topic in list(metric_refs):
+        metric_refs[topic] -= stale
+        if not metric_refs[topic]:
+            del metric_refs[topic]
 
 
 def _metrics_ttl_sweep_loop() -> None:
@@ -221,60 +178,47 @@ def _normalize_prometheus_metric_label_name(prom_metric_label_name):
     return prom_metric_label_name
 
 
-def _create_prometheus_metric(prom_metric_id, original_topic):
+def _create_prometheus_metric(prom_metric_id):
     """Create Prometheus metric if does not exist."""
     with metrics_lock:
-        if not prom_metrics.get(prom_metric_id):
-            if settings.MAX_METRICS > 0 and len(prom_metrics) >= settings.MAX_METRICS:
-                raise MaximumMetricReached(
-                    f"metric limit reached ({settings.MAX_METRICS}): cannot create new metric {prom_metric_id}"
-                )
-
-            labels = [settings.TOPIC_LABEL]
-            if settings.MQTT_EXPOSE_CLIENT_ID:
-                labels.append("client_id")
-            labels.extend(prom_metric_id.labels)
-
-            prom_metrics[prom_metric_id] = Gauge(
-                prom_metric_id.name, "metric generated from MQTT message.", labels
-            )
-            metric_refs[original_topic].append((prom_metric_id, labels))
-
-            if settings.EXPOSE_LAST_SEEN:
-                ts_metric_id = PromMetricId(f"{prom_metric_id.name}_ts", prom_metric_id.labels)
-                prom_metrics[ts_metric_id] = Gauge(
-                    ts_metric_id.name, "timestamp of metric generated from MQTT message.", labels
-                )
-                metric_refs[original_topic].append((ts_metric_id, labels))
-
-            LOG.info("creating prometheus metric: %s", prom_metric_id)
-
-
-def _add_prometheus_sample(
-    topic, original_topic, prom_metric_id, metric_value, client_id, additional_labels
-):
-    with metrics_lock:
-        if prom_metric_id not in prom_metrics:
+        if prom_metric_id in prom_metrics:
             return
 
-        labels = {settings.TOPIC_LABEL: topic}
-        if settings.MQTT_EXPOSE_CLIENT_ID:
-            labels["client_id"] = client_id
-        labels.update(additional_labels)
+        if settings.MAX_METRICS > 0 and len(prom_metrics) >= settings.MAX_METRICS:
+            raise MaximumMetricReached(
+                f"metric limit reached ({settings.MAX_METRICS}): cannot create new metric {prom_metric_id}"
+            )
 
-        prom_metrics[prom_metric_id].labels(**labels).set(metric_value)
-        if (prom_metric_id, labels) not in metric_refs[original_topic]:
-            metric_refs[original_topic].append((prom_metric_id, labels))
+        labels = [settings.TOPIC_LABEL]
+        if settings.MQTT_EXPOSE_CLIENT_ID:
+            labels.append("client_id")
+        labels.extend(prom_metric_id.labels)
+
+        prom_metrics[prom_metric_id] = Gauge(
+            prom_metric_id.name, "metric generated from MQTT message.", labels
+        )
+        if settings.EXPOSE_LAST_SEEN:
+            ts_metric_id = prom_metric_id.ts_id
+            prom_metrics[ts_metric_id] = Gauge(
+                ts_metric_id.name, "timestamp of metric generated from MQTT message.", labels
+            )
+
+        LOG.info("creating prometheus metric: %s", prom_metric_id)
+
+
+def _add_prometheus_sample(series: SeriesKey, metric_value, original_topic):
+    """Set the value of a series, creating its metric if needed."""
+    prom_metric_id, label_values = series
+    with metrics_lock:
+        _create_prometheus_metric(prom_metric_id)
+        prom_metrics[prom_metric_id].labels(*label_values).set(metric_value)
+        metric_refs[original_topic].add(series)
 
         if settings.EXPOSE_LAST_SEEN:
-            ts_metric_id = PromMetricId(f"{prom_metric_id.name}_ts", prom_metric_id.labels)
-            prom_metrics[ts_metric_id].labels(**labels).set(int(time.time()))
-            if (ts_metric_id, labels) not in metric_refs[original_topic]:
-                metric_refs[original_topic].append((ts_metric_id, labels))
+            prom_metrics[prom_metric_id.ts_id].labels(*label_values).set(int(time.time()))
 
         if settings.MQTT_METRICS_EXPIRE_SECONDS is not None:
-            key = _last_seen_store_key(prom_metric_id, labels)
-            last_seen[key] = time.time()
+            last_seen[series] = time.time()
 
     LOG.debug("new value for %s: %s", prom_metric_id, metric_value)
 
@@ -306,61 +250,57 @@ def _parse_metric(data):
     raise ValueError(f"Can't parse '{data}' to a number.")
 
 
-def _parse_metrics(data, topic, original_topic, client_id, prefix="", labels=None):
-    """Attempt to parse a set of metrics.
+def _flatten_payload(payload, prefix=""):
+    """Yield (name, value) for each number in the payload, walking nested dicts and lists."""
+    for key, value in payload.items():
+        if isinstance(value, list):
+            LOG.debug("parsing list %s: %s", key, value)
+            yield from _flatten_payload(dict(enumerate(value)), f"{prefix}{key}_")
+            continue
 
-    Note when `data` contains nested metrics this function will be called recursively.
-    """
+        if isinstance(value, dict):
+            LOG.debug("parsing dict %s: %s", key, value)
+            yield from _flatten_payload(value, f"{prefix}{key}_")
+            continue
+
+        try:
+            yield f"{prefix}{key}", _parse_metric(value)
+        except ValueError as err:
+            LOG.debug("Failed to convert %s: %s", key, err)
+
+
+def _prometheus_metric_name(name):
+    """Build a valid Prometheus metric name from a payload key path."""
+    prom_metric_name = (
+        f"{settings.PREFIX}{name}".replace(".", "")
+        .replace(" ", "_")
+        .replace("-", "_")
+        .replace("/", "_")
+    )
+    prom_metric_name = re.sub(r"\((.*?)\)", "", prom_metric_name)
+    return _normalize_prometheus_metric_name(prom_metric_name)
+
+
+def _parse_metrics(payload, topic, original_topic, client_id, labels=None):
+    """Expose each number found in the payload as a Prometheus series."""
     if labels is None:
         labels = {}
-    label_keys = tuple(sorted(labels.keys()))
+    label_keys = tuple(sorted(labels))
 
-    for metric, value in data.items():
-        # when value is a list recursively call _parse_metrics to handle these messages
-        if isinstance(value, list):
-            LOG.debug("parsing list %s: %s", metric, value)
-            _parse_metrics(
-                dict(enumerate(value)),
-                topic,
-                original_topic,
-                client_id,
-                f"{prefix}{metric}_",
-                labels,
+    label_values = [topic]
+    if settings.MQTT_EXPOSE_CLIENT_ID:
+        label_values.append(client_id)
+    label_values.extend(labels[key] for key in label_keys)
+
+    for name, metric_value in _flatten_payload(payload):
+        prom_metric_id = PromMetricId(_prometheus_metric_name(name), label_keys)
+        try:
+            _add_prometheus_sample(
+                (prom_metric_id, tuple(label_values)), metric_value, original_topic
             )
-            continue
-
-        # when value is a dict recursively call _parse_metrics to handle these messages
-        if isinstance(value, dict):
-            LOG.debug("parsing dict %s: %s", metric, value)
-            _parse_metrics(value, topic, original_topic, client_id, f"{prefix}{metric}_", labels)
-            continue
-
-        try:
-            metric_value = _parse_metric(value)
-        except ValueError as err:
-            LOG.debug("Failed to convert %s: %s", metric, err)
-            continue
-
-        # create metric if does not exist
-        prom_metric_name = (
-            f"{settings.PREFIX}{prefix}{metric}".replace(".", "")
-            .replace(" ", "_")
-            .replace("-", "_")
-            .replace("/", "_")
-        )
-        prom_metric_name = re.sub(r"\((.*?)\)", "", prom_metric_name)
-        prom_metric_name = _normalize_prometheus_metric_name(prom_metric_name)
-        prom_metric_id = PromMetricId(prom_metric_name, label_keys)
-        try:
-            _create_prometheus_metric(prom_metric_id, original_topic)
         except (ValueError, MaximumMetricReached) as error:
             LOG.error("unable to create prometheus metric '%s': %s", prom_metric_id, error)
             return
-
-        # expose the sample to prometheus
-        _add_prometheus_sample(
-            topic, original_topic, prom_metric_id, metric_value, client_id, labels
-        )
 
 
 def _normalize_name_in_topic_msg(topic, payload):
@@ -564,44 +504,17 @@ def _parse_properties(properties):
 
 
 def _zigbee2mqtt_rename(msg):
-    # Remove old metrics following renaming
-
+    """Remove the series of a renamed Zigbee2MQTT device."""
     payload = json.loads(msg.payload)
     old_topic = f"zigbee2mqtt/{payload['data']['from']}"
+    old_topics = [old_topic]
+    if settings.ZIGBEE2MQTT_AVAILABILITY:
+        old_topics.append(f"{old_topic}{ZIGBEE2MQTT_AVAILABILITY_SUFFIX}")
+
     with metrics_lock:
-        if old_topic not in metric_refs:
-            return
-
-        for sample in metric_refs[old_topic]:
-            if isinstance(sample[1], dict):
-                last_seen.pop(_last_seen_store_key(sample[0], sample[1]), None)
-            try:
-                if isinstance(sample[1], dict):
-                    prom_metrics[sample[0]].remove(*_ordered_label_values(sample[1], sample[0]))
-            except KeyError:
-                pass
-
-        del metric_refs[old_topic]
-
-        # Remove old availability metrics following renaming
-
-        if not settings.ZIGBEE2MQTT_AVAILABILITY:
-            return
-
-        old_topic_availability = f"{old_topic}{ZIGBEE2MQTT_AVAILABILITY_SUFFIX}"
-        if old_topic_availability not in metric_refs:
-            return
-
-        for sample in metric_refs[old_topic_availability]:
-            if isinstance(sample[1], dict):
-                last_seen.pop(_last_seen_store_key(sample[0], sample[1]), None)
-            try:
-                if isinstance(sample[1], dict):
-                    prom_metrics[sample[0]].remove(*_ordered_label_values(sample[1], sample[0]))
-            except KeyError:
-                pass
-
-        del metric_refs[old_topic_availability]
+        for topic in old_topics:
+            for series in metric_refs.pop(topic, set()):
+                _remove_series(series)
 
 
 def expose_metrics(_, userdata, msg):

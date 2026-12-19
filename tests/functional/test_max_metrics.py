@@ -163,15 +163,15 @@ def test_max_metrics__direct_exception():
 
         metric1 = PromMetricId("test_metric_1", ())
         metric2 = PromMetricId("test_metric_2", ())
-        main._create_prometheus_metric(metric1, "test/topic1")
-        main._create_prometheus_metric(metric2, "test/topic2")
+        main._create_prometheus_metric(metric1)
+        main._create_prometheus_metric(metric2)
 
         assert len(main.prom_metrics) == 2
 
         # Try to create a third metric - should raise exception
         metric3 = PromMetricId("test_metric_3", ())
         with pytest.raises(MaximumMetricReached) as exc_info:
-            main._create_prometheus_metric(metric3, "test/topic3")
+            main._create_prometheus_metric(metric3)
 
         assert "metric limit reached" in str(exc_info.value).lower()
         assert len(main.prom_metrics) == 2
