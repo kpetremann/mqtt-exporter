@@ -244,3 +244,16 @@ def test__parse_message__zigbee2mqtt_availability_payload_not_dict(monkeypatch):
 
     assert parsed_topic is None
     assert parsed_payload is None
+
+
+def test__parse_message__meshtastic_malformed_payload():
+    """Malformed Meshtastic payloads are dropped/fallen back, not raised."""
+    topic = "msh/EU_868/2/json/LongFast/!ba0dd62c"
+
+    for payload in ("123", '"from"'):
+        assert parse_message(topic, payload) == (None, None)
+
+    assert parse_message(topic, '{"from": 123}') == (
+        "msh_EU_868_2_json_LongFast_!ba0dd62c",
+        {"from": 123},
+    )

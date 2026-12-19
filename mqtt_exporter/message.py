@@ -113,12 +113,16 @@ def _normalize_meshtastic_format(topic: str, payload: Any) -> tuple[str, Any]:
     i.e. msh/EU_868/2/json/LongFast/!ba0dd62c
     doc: https://meshtastic.org/docs/software/integrations/mqtt/#mqtt-topics
     """
-    if "from" not in payload:
+    if not isinstance(payload, dict) or "from" not in payload:
         LOG.warning("missing 'from' in meshtastic payload")
         return topic, payload
 
     if "json" not in topic:
         LOG.warning("Meshtastic protobuf not supported")
+        return topic, payload
+
+    if "payload" not in payload:
+        LOG.warning("missing 'payload' in meshtastic payload")
         return topic, payload
 
     parts = topic.split("/")
