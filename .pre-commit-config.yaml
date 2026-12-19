@@ -1,14 +1,7 @@
 repos:
-  - repo: https://github.com/psf/black
-    rev: 21.7b0
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: v0.15.10
     hooks:
-      - id: black
-  - repo: https://github.com/gvanderest/pylama-pre-commit
-    rev: 0.1.2
-    hooks:
-      - id: pylama
-  - repo: https://github.com/pycqa/isort
-    rev: 5.9.2
-    hooks:
-      - id: isort
-        name: isort
+      - id: ruff-check
+        args: [--fix]
+      - id: ruff-format

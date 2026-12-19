@@ -30,16 +30,6 @@ mqtt-exporter = "mqtt_exporter.main:main_mqtt_exporter"
 [tool.setuptools]
 packages = ["mqtt_exporter"]
 
-[tool.black]
-line-length = 100
-exclude = "venv/"
-
-[tool.isort]
-profile = "black"
-multi_line_output = 3
-skip_gitignore = true
-skip = ".bzr,.direnv,.eggs,.git,.hg,.mypy_cache,.nox,.pants.d,.svn,.tox,.venv,_build,buck-out,build,dist,node_modules,venv,migrations,urls.py"
-
 [tool.ruff]
 line-length = 100
 
@@ -53,10 +43,11 @@ select = [
     "C4",    # flake8-comprehensions
     "G",     # flake8-logging-format
     "S",     # bandit
-    "PL"     # pylint
+    "PL",    # pylint
+    "I",     # isort
 ]
 ignore = [
-    "E501",     # line too long, handled by black
+    "E501",     # line too long, handled by ruff format
     "C901",     # function is too complex
     "PLR2004",  # magic value used in comparison
     "PLR1711",  # useless `return` statement at end of function

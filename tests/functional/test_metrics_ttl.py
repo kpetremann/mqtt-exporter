@@ -9,7 +9,6 @@ from mqtt_exporter import main, settings
 
 
 def _reset():
-    # pylama: ignore=W0212
     collectors = list(prometheus_client.REGISTRY._collector_to_names.keys())
     for collector in collectors:
         prometheus_client.REGISTRY.unregister(collector)

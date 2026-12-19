@@ -16,9 +16,9 @@ This helps maintain transparency and review quality.
 
 Please add/adapt **unit tests** for new features or bug fixes.
 
-Please ensure you have run the following before pushing a commit:
-  * `black` and `isort` (or `invoke reformat`)
-  * `pylama` to run all linters
+Before pushing a commit, run:
+  * `ruff format` and `ruff check --select I --fix` to format the code and sort imports (or `invoke reformat`)
+  * `ruff check` to run all linters
 
 ## Coding style
 
@@ -34,5 +34,5 @@ Follow usual best practices:
 You can install invoke package on your system and then use it to install environment, run an autoformat or just run the exporter:
 
   * `invoke install`: to install virtualenv under .venv/ and install all dev requirements
-  * `invoke reformat`: reformat using black and isort
+  * `invoke reformat`: format the code and sort imports using ruff
   * `invoke start`: start the app

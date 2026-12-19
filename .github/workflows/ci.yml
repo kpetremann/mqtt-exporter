@@ -26,11 +26,8 @@ jobs:
             - name: Lint with Ruff
               run: ruff check .
 
-            - name: Lint with Black
-              run: black . --check --diff
-
-            - name: Lint with isort
-              run: isort . --check --diff
+            - name: Check formatting with Ruff
+              run: ruff format --check --diff .
 
             - name: Test with pytest
               run: pytest tests/

@@ -13,7 +13,6 @@ from mqtt_exporter import main, settings
 
 @pytest.fixture(autouse=True)
 def _reset(monkeypatch):
-    # pylama: ignore=W0212
     collectors = list(prometheus_client.REGISTRY._collector_to_names.keys())
     for collector in collectors:
         prometheus_client.REGISTRY.unregister(collector)

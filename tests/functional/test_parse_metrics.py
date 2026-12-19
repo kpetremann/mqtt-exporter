@@ -35,7 +35,6 @@ def test_metrics_escaping():
         "test_value-b": 37,
         "test_value c": 13,
     }
-    # pylama: ignore=W0212
     main._parse_metrics(parsed_payload, parsed_topic, original_topic, "dummy_client_id")
 
     assert PromMetricId("mqtt_test_value_a") in main.prom_metrics

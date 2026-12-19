@@ -17,10 +17,10 @@ def install(cmd):
 
 @task
 def reformat(cmd):
-    """Auto format using black and isort."""
+    """Sort imports and format code using ruff."""
     with cmd.prefix(f"source {PATH}/.venv/bin/activate"):
-        cmd.run(f"isort {PATH}/")
-        cmd.run(f"black {PATH}/")
+        cmd.run(f"ruff check --select I --fix {PATH}")
+        cmd.run(f"ruff format {PATH}")
 
 
 @task
@@ -35,6 +35,5 @@ def test(cmd):
     """Run tests."""
     with cmd.prefix(f"source {PATH}/.venv/bin/activate"):
         cmd.run(f"pytest {PATH}/tests/")
-        cmd.run(f"pylama {PATH}")
-        cmd.run(f"black {PATH} --check")
-        cmd.run(f"isort {PATH} --check")
+        cmd.run(f"ruff check {PATH}")
+        cmd.run(f"ruff format --check {PATH}")
