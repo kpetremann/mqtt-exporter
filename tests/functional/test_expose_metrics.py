@@ -36,10 +36,12 @@ def _exec(client_id, mocker, added_labels):
         expected_label_keys = ()
     main.on_message(None, userdata, msg)
 
-    temperatures = metrics.prom_metrics[
-        PromMetricId("mqtt_temperatureC", expected_label_keys)
-    ].collect()
-    humidity = metrics.prom_metrics[PromMetricId("mqtt_humidity", expected_label_keys)].collect()
+    temperatures = list(
+        metrics.prom_metrics[PromMetricId("mqtt_temperatureC", expected_label_keys)].collect()
+    )
+    humidity = list(
+        metrics.prom_metrics[PromMetricId("mqtt_humidity", expected_label_keys)].collect()
+    )
 
     return temperatures, humidity
 

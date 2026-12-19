@@ -139,10 +139,10 @@ def test_max_metrics__existing_metrics_can_be_updated(mocker):
 
         assert len(metrics.prom_metrics) == 2
 
-        metric1 = metrics.prom_metrics[PromMetricId("mqtt_metric1", ())].collect()
+        metric1 = list(metrics.prom_metrics[PromMetricId("mqtt_metric1", ())].collect())
         assert metric1[0].samples[0].value == 10.0
 
-        metric2 = metrics.prom_metrics[PromMetricId("mqtt_metric2", ())].collect()
+        metric2 = list(metrics.prom_metrics[PromMetricId("mqtt_metric2", ())].collect())
         assert metric2[0].samples[0].value == 20.0
 
     finally:

@@ -85,7 +85,7 @@ KEEP_FULL_TOPIC = os.getenv("KEEP_FULL_TOPIC", "False").lower() == "true"
 
 # State value mappings - can be extended via STATE_VALUES environment variable
 # Format: "KEY1=VALUE1,KEY2=VALUE2" (e.g., "OPEN=1,CLOSED=0,LOCKED=1,UNLOCKED=0")
-DEFAULT_STATE_VALUES = {
+DEFAULT_STATE_VALUES: dict[str, float] = {
     "ON": 1,
     "OFF": 0,
     "TRUE": 1,

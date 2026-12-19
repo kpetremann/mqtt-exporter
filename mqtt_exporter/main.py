@@ -10,6 +10,7 @@ import ssl
 import sys
 
 import paho.mqtt.client as mqtt
+from paho.mqtt.enums import CallbackAPIVersion
 from prometheus_client import REGISTRY, generate_latest, start_http_server
 
 from mqtt_exporter import message, metrics, settings
@@ -89,14 +90,14 @@ def run():
     """Start the exporter."""
     if settings.MQTT_V5_PROTOCOL:
         client = mqtt.Client(
-            callback_api_version=mqtt.CallbackAPIVersion.VERSION2,
+            callback_api_version=CallbackAPIVersion.VERSION2,
             client_id=settings.MQTT_CLIENT_ID,
             protocol=mqtt.MQTTv5,
         )
     else:
         # if MQTT version 5 is not requested, we let MQTT lib choose the protocol version
         client = mqtt.Client(
-            callback_api_version=mqtt.CallbackAPIVersion.VERSION2, client_id=settings.MQTT_CLIENT_ID
+            callback_api_version=CallbackAPIVersion.VERSION2, client_id=settings.MQTT_CLIENT_ID
         )
 
     client.enable_logger(LOG)
