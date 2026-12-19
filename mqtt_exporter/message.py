@@ -177,7 +177,8 @@ def parse_message(raw_topic, raw_payload):
 
     # handle device availability (only support non-legacy mode)
     if settings.ZIGBEE2MQTT_AVAILABILITY:
-        if topic.endswith(ZIGBEE2MQTT_AVAILABILITY_SUFFIX) and "state" in payload:
+        is_availability = topic.endswith(ZIGBEE2MQTT_AVAILABILITY_SUFFIX)
+        if is_availability and isinstance(payload, dict) and "state" in payload:
             # move availability suffix added by Zigbee2MQTT from topic to payload
             # the goal is to have this kind of metric:
             #   mqtt_zigbee_availability{sensor="zigbee2mqtt_garage"} = 1.0

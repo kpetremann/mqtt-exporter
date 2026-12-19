@@ -233,3 +233,14 @@ def test__parse_message__meshtastic_style():
         "uptime_seconds": 389180,
         "voltage": 4.31599998474121,
     }
+
+
+def test__parse_message__zigbee2mqtt_availability_payload_not_dict(monkeypatch):
+    """A non-dict payload on an availability topic is rejected instead of crashing."""
+    monkeypatch.setattr(settings, "ZIGBEE2MQTT_AVAILABILITY", True)
+
+    # Hubitat topics with fewer than 3 levels keep their raw payload.
+    parsed_topic, parsed_payload = parse_message("hubitat/availability", "1")
+
+    assert parsed_topic is None
+    assert parsed_payload is None
