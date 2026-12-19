@@ -15,7 +15,7 @@ def _reset():
         prometheus_client.REGISTRY.unregister(collector)
     main.prom_metrics = {}
     main.last_seen.clear()
-    main.metric_refs.clear()
+    main.topic_series.clear()
 
 
 def test_metrics_ttl_removes_stale_series(mocker):
@@ -38,7 +38,7 @@ def test_metrics_ttl_removes_stale_series(mocker):
         msg.payload = '{"temperature": "23.5", "humidity": "40.5"}'
 
         with patch.object(main.time, "time", return_value=1_000_000.0):
-            main.expose_metrics(None, userdata, msg)
+            main.on_message(None, userdata, msg)
 
         text_before = generate_latest().decode()
         assert 'mqtt_temperature{topic="zigbee2mqtt_garage"}' in text_before
@@ -74,7 +74,7 @@ def test_metrics_ttl_disabled_no_last_seen_updates(mocker):
         msg = mocker.Mock()
         msg.topic = "zigbee2mqtt/garage"
         msg.payload = '{"temperature": "23.5"}'
-        main.expose_metrics(None, userdata, msg)
+        main.on_message(None, userdata, msg)
         assert main.last_seen == {}
         main.metrics_ttl_sweep_once()
         assert 'mqtt_temperature{topic="zigbee2mqtt_garage"}' in generate_latest().decode()

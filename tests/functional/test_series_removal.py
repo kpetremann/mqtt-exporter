@@ -19,7 +19,7 @@ def _reset(monkeypatch):
         prometheus_client.REGISTRY.unregister(collector)
     main.prom_metrics = {}
     main.last_seen.clear()
-    main.metric_refs.clear()
+    main.topic_series.clear()
 
     monkeypatch.setattr(settings, "MQTT_EXPOSE_CLIENT_ID", False)
     monkeypatch.setattr(settings, "EXPOSE_LAST_SEEN", True)
@@ -36,7 +36,7 @@ def _publish(mocker, topic, payload, properties=None):
     msg.topic = topic
     msg.payload = payload
     msg.properties = properties
-    main.expose_metrics(None, {"client_id": "client"}, msg)
+    main.on_message(None, {"client_id": "client"}, msg)
 
 
 def test_zigbee2mqtt_rename_removes_old_series(mocker):
@@ -52,8 +52,8 @@ def test_zigbee2mqtt_rename_removes_old_series(mocker):
     assert 'mqtt_temperature_ts{topic="zigbee2mqtt_garage"}' not in text
     assert 'mqtt_zigbee_availability{topic="zigbee2mqtt_garage"}' not in text
     assert 'mqtt_temperature{topic="zigbee2mqtt_kitchen"}' in text
-    assert "zigbee2mqtt/garage" not in main.metric_refs
-    assert "zigbee2mqtt/garage/availability" not in main.metric_refs
+    assert "zigbee2mqtt/garage" not in main.topic_series
+    assert "zigbee2mqtt/garage/availability" not in main.topic_series
     assert len(main.last_seen) == 1
 
 
@@ -61,7 +61,7 @@ def test_ttl_expiry_with_client_id_and_user_properties(mocker, monkeypatch):
     """TTL expiry removes series whose labels include the client ID and MQTTv5 properties."""
     monkeypatch.setattr(settings, "MQTT_EXPOSE_CLIENT_ID", True)
     monkeypatch.setattr(settings, "MQTT_V5_PROTOCOL", True)
-    prometheus_client.REGISTRY.unregister(main.prom_msg_counter)
+    prometheus_client.REGISTRY.unregister(main.message_counter)
     main._create_msg_counter_metrics()
 
     properties = Properties(PacketTypes.PUBLISH)
@@ -79,7 +79,7 @@ def test_ttl_expiry_with_client_id_and_user_properties(mocker, monkeypatch):
     assert 'mqtt_temperature{client_id="client"' not in text
     assert 'mqtt_temperature_ts{client_id="client"' not in text
     assert main.last_seen == {}
-    assert main.metric_refs == {}
+    assert main.topic_series == {}
 
 
 def test_max_metrics_stops_nested_payload(mocker, monkeypatch):

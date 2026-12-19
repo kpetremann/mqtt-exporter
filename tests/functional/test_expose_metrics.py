@@ -15,7 +15,7 @@ def _reset():
         prometheus_client.REGISTRY.unregister(collector)
     main.prom_metrics = {}
     main.last_seen.clear()
-    main.metric_refs.clear()
+    main.topic_series.clear()
 
 
 def _exec(client_id, mocker, added_labels):
@@ -35,7 +35,7 @@ def _exec(client_id, mocker, added_labels):
         expected_label_keys = ("WeirdLabelKey", "label_key")
     else:
         expected_label_keys = ()
-    main.expose_metrics(None, userdata, msg)
+    main.on_message(None, userdata, msg)
 
     temperatures = main.prom_metrics[
         PromMetricId("mqtt_temperatureC", expected_label_keys)

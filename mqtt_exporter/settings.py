@@ -108,7 +108,7 @@ if custom_states:
         LOG.warning("Failed to parse STATE_VALUES environment variable: %s", e)
 
 
-def mqtt_metrics_expire_sweep_interval_seconds() -> int:
+def expiry_sweep_interval() -> int:
     """Seconds between TTL sweeps when MQTT_METRICS_EXPIRE_SECONDS is enabled."""
     if MQTT_METRICS_EXPIRE_SECONDS is None:
         return 30

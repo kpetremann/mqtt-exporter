@@ -1,2 +1,2 @@
-class MaximumMetricReached(RuntimeError):
+class MaxMetricsReachedError(RuntimeError):
     pass
