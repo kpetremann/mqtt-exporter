@@ -1,5 +1,11 @@
 # Developer guide
 
+## Issues first
+
+Open a GitHub issue before you open a pull request, then link the issue in the pull request.
+
+Bug fixes must address a problem you hit while running mqtt-exporter. Fixes found only by reading or analyzing the code will be closed. Describe how you hit the problem in the issue.
+
 ## AI usage
 
 Any AI usage must be disclosed in the Pull Request, including:
